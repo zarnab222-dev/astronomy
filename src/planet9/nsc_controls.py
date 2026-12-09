@@ -399,7 +399,7 @@ def concat_cols(parts: Iterable[Mapping[str, np.ndarray]]) -> dict[str, np.ndarr
 
 def label_meas(cols: Mapping[str, np.ndarray], eph_start: Mapping[str, controls.Ephemeris],
                eph_mid: Mapping[str, controls.Ephemeris], *, match_arcsec: float,
-               convention: str = "mid") -> dict[str, np.ndarray]:
+               convention: str = "mid", max_match_arcsec: float = 5.0) -> dict[str, np.ndarray]:
     """Offsets of every measurement from the Horizons place at the exposure start (``mjd``) and at
     mid-exposure (``mjd + exptime/2``), per site (``eph_*`` keyed by Horizons site code, rows at
     exactly those times). Truth = the nearest measurement within ``match_arcsec`` of the place at
@@ -409,7 +409,7 @@ def label_meas(cols: Mapping[str, np.ndarray], eph_start: Mapping[str, controls.
     t0 = np.asarray(cols["mjd"], float)
     tm = t0 + np.asarray(cols["exptime"], float) / 2 / 86400
     keys = ("sep_start", "sep_mid", "along_start", "cross_start", "along_mid", "cross_mid", "rate_arcsec_hr",
-            "rate_ra", "rate_dec", "pred_vmag", "pred_r_au", "pred_ra_mid", "pred_dec_mid")
+            "rate_ra", "rate_dec", "pred_vmag", "pred_r_au", "pred_ra_mid", "pred_dec_mid", "pos_3sigma_arcsec")
     out = {k: np.full(n, np.nan) for k in keys}
     sites = np.array([HORIZONS_SITE.get(i, "W84") for i in inst])
     for site in sorted(set(sites.tolist())):
@@ -431,10 +431,15 @@ def label_meas(cols: Mapping[str, np.ndarray], eph_start: Mapping[str, controls.
                 out["rate_ra"][rows], out["rate_dec"][rows] = eph.rate_ra_cosdec[jj], eph.rate_dec[jj]
                 out["pred_vmag"][rows], out["pred_r_au"][rows] = eph.vmag[jj], eph.r_au[jj]
                 out["pred_ra_mid"][rows], out["pred_dec_mid"][rows] = eph.ra_deg[jj], eph.dec_deg[jj]
+                out["pos_3sigma_arcsec"][rows] = np.hypot(eph.ra_3sigma[jj], eph.dec_3sigma[jj])
     sep = out[f"sep_{convention}"]
+    # match radius: the base radius plus Horizons' own 3-sigma place uncertainty, capped at 5 arcsec
+    unc = np.where(np.isfinite(out["pos_3sigma_arcsec"]), out["pos_3sigma_arcsec"], 0.0)
+    radius = np.minimum(match_arcsec + unc, max(match_arcsec, max_match_arcsec))
+    out["match_radius_arcsec"] = radius
     truth = np.zeros(n, bool)
     expo = np.asarray(cols["exposure"]).astype(str)
-    cand = np.flatnonzero(np.isfinite(sep) & (sep <= match_arcsec))
+    cand = np.flatnonzero(np.isfinite(sep) & (sep <= radius))
     for e in np.unique(expo[cand]):
         c = cand[expo[cand] == e]
         truth[c[np.argmin(sep[c])]] = True
@@ -808,7 +813,7 @@ def truth_rows(st: Mapping) -> dict[str, np.ndarray]:
             "mag_auto", "magerr_auto", "ndet", "deltamjd", "o_flags", "flags", "fwhm", "exp_fwhm", "ccdnum")
     out = {k: np.asarray(c[k])[t] for k in keep}
     for k in ("sep_start", "sep_mid", "along_start", "cross_start", "along_mid", "cross_mid", "rate_arcsec_hr",
-              "pred_vmag", "pred_r_au"):
+              "pred_vmag", "pred_r_au", "pos_3sigma_arcsec", "match_radius_arcsec"):
         out[k] = np.asarray(lab[k])[t]
     fail = orphan_cut_failures(c)
     for k in ORPHAN_CUT_ORDER + ("kept",):

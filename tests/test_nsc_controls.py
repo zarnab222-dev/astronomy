@@ -67,6 +67,22 @@ def test_label_meas_both_conventions_and_one_truth_per_exposure():
     assert lab_s["truth"].tolist() == [True, False, False, False]
 
 
+def test_label_meas_radius_grows_with_horizons_uncertainty():
+    t = np.array([57000.1])
+    e = _eph(t, [10.0], [0.0])
+    e.ra_3sigma, e.dec_3sigma = np.array([0.6]), np.array([0.8])  # 1.0" 3-sigma
+    p = _offset(10.0, 0.0, 1.5, 0.0)
+    cols = _cols(measid=np.array(["a"]), exposure=np.array(["A"]), ra=np.array([p[0]]), dec=np.array([p[1]]),
+                 mjd=t - 45 / 86400)
+    lab = C.label_meas(cols, {}, {"W84": e}, match_arcsec=1.0)
+    assert lab["truth"].tolist() == [True] and lab["match_radius_arcsec"][0] == pytest.approx(2.0)
+    e.ra_3sigma, e.dec_3sigma = np.array([30.0]), np.array([40.0])
+    far = _offset(10.0, 0.0, 6.0, 0.0)
+    cols["ra"], cols["dec"] = np.array([far[0]]), np.array([far[1]])
+    lab = C.label_meas(cols, {}, {"W84": e}, match_arcsec=1.0)
+    assert not lab["truth"].any() and lab["match_radius_arcsec"][0] == 5.0  # capped
+
+
 def test_label_meas_missing_ephemeris_rows_are_not_matches():
     cols = _cols(measid=np.array(["a"]), exposure=np.array(["A"]), ra=np.array([10.0]), dec=np.array([0.0]),
                  mjd=np.array([57000.0]))
