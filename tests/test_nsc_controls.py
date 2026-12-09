@@ -150,6 +150,33 @@ def test_time_convention_report_pools_controls_per_instrument():
     assert abs(rep["c4d"]["median_along_mid"]) < 0.01
 
 
+def test_intra_night_tracklets_and_exposure_fraction():
+    # SIMULATION: 6 movers at 30-60"/hr seen in 5 exposures of 30-600 s, centroid at mid-exposure,
+    # mjd recorded at exposure start; plus random static-free noise detections
+    rng = np.random.default_rng(3)
+    t0 = 57000.1 + np.array([0.0, 0.01, 0.025, 0.05, 0.08])
+    et = np.array([30.0, 600.0, 90.0, 300.0, 45.0])
+    ra, dec, t, e, ex, sig = [], [], [], [], [], []
+    for k in range(6):
+        r0, d0 = 150.2 + 0.1 * k, 2.2 + 0.05 * k
+        vr, vd = rng.uniform(-60, 60), rng.uniform(20, 40)  # arcsec/hr
+        for j in range(5):
+            h = (t0[j] - t0[0]) * 24 + et[j] / 2 / 3600
+            ra.append(r0 + vr * h / 3600 / math.cos(math.radians(d0)) + rng.normal(0, 0.02) / 3600)
+            dec.append(d0 + vd * h / 3600 + rng.normal(0, 0.02) / 3600)
+            t.append(t0[j]); e.append(et[j]); ex.append(f"E{j}"); sig.append(0.02)
+    for _ in range(100):
+        j = rng.integers(0, 5)
+        ra.append(rng.uniform(150.0, 151.0)); dec.append(rng.uniform(2.0, 3.0))
+        t.append(t0[j]); e.append(et[j]); ex.append(f"E{j}"); sig.append(0.02)
+    tr = C.intra_night_tracklets(ra, dec, t, ex, np.zeros(len(t), int), e)
+    good = [k for k in tr if len(k) == 5]
+    assert len(good) == 6
+    fit = C.exposure_time_fraction_fit(ra, dec, t, e, sig, good)
+    assert fit["f_1sigma"][0] <= 0.5 <= fit["f_1sigma"][1]
+    assert fit["chi2_at_f0"] > fit["chi2_at_f0.5"] + 100
+
+
 def test_along_cross_sign_convention():
     a, c = C.along_cross_arcsec(*_offset(10.0, 0.0, 1.0, 0.0), 10.0, 0.0, 0.0, 5.0)
     assert abs(a) < 1e-6 and abs(c + 1.0) < 1e-6  # moving north, +RA (east) is to the right

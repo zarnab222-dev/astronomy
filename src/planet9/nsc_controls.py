@@ -562,6 +562,99 @@ def time_convention_fit(along_start: np.ndarray, rate_arcsec_hr: np.ndarray, exp
     return res
 
 
+def intra_night_tracklets(ra, dec, mjd_start, exposure, night, exptime_s=None, *, v_min_arcsec_hr: float = 5.0,
+                          v_max_arcsec_hr: float = 200.0, tol_arcsec: float = 1.5, min_exposures: int = 3,
+                          max_dt_days: float = 0.2) -> list[np.ndarray]:
+    """Straight-line tracklets of fast movers inside single nights: a pair of detections in two
+    exposures sets a rate, every other exposure of that night must hold a detection within
+    ``tol_arcsec`` of the line to count. The tolerance grows by rate x (sum of the three exposure
+    times) / 2, so membership does not presuppose where in the exposure the centroid lies. Returns
+    row-index arrays (one row per exposure)."""
+    ra, dec, t = (np.asarray(x, float) for x in (ra, dec, mjd_start))
+    et_all = np.zeros(len(t)) if exptime_s is None else np.asarray(exptime_s, float)
+    expo, night = np.asarray(exposure).astype(str), np.asarray(night)
+    out, seen = [], set()
+    for n in np.unique(night):
+        rows = np.flatnonzero(night == n)
+        if len(np.unique(expo[rows])) < min_exposures:
+            continue
+        ra0, dec0 = float(np.median(ra[rows])), float(np.median(dec[rows]))
+        x, y = controls.tangent_offsets_arcsec(ra[rows], dec[rows], ra0, dec0)
+        ex = expo[rows]
+        names = list(dict.fromkeys(ex[np.argsort(t[rows], kind="stable")]))
+        groups = {e: np.flatnonzero(ex == e) for e in names}
+        tmed = {e: float(np.median(t[rows][groups[e]])) for e in names}
+        trees = {e: cKDTree(np.column_stack([x[g], y[g]])) for e, g in groups.items()}
+        for ia, ea in enumerate(names):
+            for eb in names[ia + 1:]:
+                dt = (tmed[eb] - tmed[ea]) * 24.0
+                if dt <= 0 or dt > max_dt_days * 24:
+                    continue
+                ga, gb = groups[ea], groups[eb]
+                sp = trees[ea].sparse_distance_matrix(trees[eb], v_max_arcsec_hr * dt, output_type="ndarray")
+                for i, j in zip(ga[sp["i"]], gb[sp["j"]]):
+                    vx = (x[j] - x[i]) / ((t[rows][j] - t[rows][i]) * 24)
+                    vy = (y[j] - y[i]) / ((t[rows][j] - t[rows][i]) * 24)
+                    if not v_min_arcsec_hr <= math.hypot(vx, vy) <= v_max_arcsec_hr:
+                        continue
+                    mem = [i, j]
+                    for ec in names:
+                        if ec in (ea, eb):
+                            continue
+                        gc = groups[ec]
+                        h = (t[rows][gc] - t[rows][i]) * 24
+                        d = np.hypot(x[gc] - x[i] - vx * h, y[gc] - y[i] - vy * h)
+                        k = int(np.argmin(d))
+                        slack = math.hypot(vx, vy) * (et_all[rows][[i, j]].sum() + et_all[rows][gc[k]]) / 2 / 3600
+                        if d[k] <= tol_arcsec + slack:
+                            mem.append(gc[k])
+                    if len(mem) >= min_exposures:
+                        key = tuple(sorted(rows[mem].tolist()))
+                        if key not in seen and not any(set(key) <= set(s) for s in seen):
+                            seen.add(key)
+                            out.append(np.array(key))
+    # keep maximal sets only
+    out.sort(key=len, reverse=True)
+    final: list[np.ndarray] = []
+    used: set[int] = set()
+    for k in out:
+        if not set(k.tolist()) & used:
+            final.append(k)
+            used |= set(k.tolist())
+    return final
+
+
+def exposure_time_fraction_fit(ra, dec, mjd_start, exptime_s, sigma_arcsec, tracklets: Sequence[np.ndarray], *,
+                               grid: np.ndarray | None = None) -> dict:
+    """Fit f in t_eff = mjd + f * exptime: each tracklet is a straight line in (x, y) against t_eff,
+    f shared by all tracklets. f = 0.5 means ``mjd`` is the exposure start and the centroid is the
+    mid-exposure place; f = 0 means ``mjd`` is already the mid-exposure time. Profile chi2 over a
+    grid of f; the 1-sigma interval is where chi2 rises by the reduced chi2 at the minimum."""
+    grid = np.round(np.arange(-0.5, 1.5001, 0.005), 6) if grid is None else np.asarray(grid, float)
+    ra, dec, t, et, s = (np.asarray(v, float) for v in (ra, dec, mjd_start, exptime_s, sigma_arcsec))
+    prep = []
+    for k in tracklets:
+        x, y = controls.tangent_offsets_arcsec(ra[k], dec[k], float(np.mean(ra[k])), float(np.mean(dec[k])))
+        prep.append((x, y, (t[k] - t[k].mean()) * 24.0, et[k] / 3600.0, 1.0 / s[k] ** 2))
+    chi = np.zeros(len(grid))
+    for x, y, h, e, w in prep:
+        for gi, f in enumerate(grid):
+            tt = h + f * e
+            A = np.column_stack([np.ones_like(tt), tt]) * np.sqrt(w)[:, None]
+            for z in (x, y):
+                c, *_ = np.linalg.lstsq(A, z * np.sqrt(w), rcond=None)
+                chi[gi] += float(np.sum((z * np.sqrt(w) - A @ c) ** 2))
+    i = int(np.argmin(chi))
+    n = sum(2 * len(p[0]) for p in prep)
+    dof = n - 4 * len(prep) - 1
+    red = chi[i] / dof if dof > 0 else float("nan")
+    inside = grid[chi <= chi[i] + max(red, 1.0)]
+    return {"f_best": float(grid[i]), "f_1sigma": [float(inside.min()), float(inside.max())],
+            "chi2_min": float(chi[i]), "dof": int(dof), "chi2_dof": red,
+            "chi2_at_f0": float(np.interp(0.0, grid, chi)), "chi2_at_f0.5": float(np.interp(0.5, grid, chi)),
+            "n_tracklets": len(prep), "n_detections": int(n // 2)}
+
+
 # ---------------------------------------------------------------------------------------------
 # step 4: labelled orphan field, blind run
 # ---------------------------------------------------------------------------------------------
