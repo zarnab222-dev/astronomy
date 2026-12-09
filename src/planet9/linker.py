@@ -313,7 +313,10 @@ class LinkConfig:
     # extension
     ext_iterations: int = 5
     link_tol_arcsec: float = 1.5
-    ext_tol_max_arcsec: float = 12.0
+    ext_tol_max_arcsec: float = 12.0  # circular gate cap
+    # elliptical gates for short seeds (see _extend): caps on the 3-sigma half-length and half-width
+    ext_tol_major_max_arcsec: float = 1500.0
+    ext_tol_minor_max_arcsec: float = 30.0
     search_rms_max_arcsec: float = 1.5
     # final orbit fit
     final_gather_tol_arcsec: float = 1.5
@@ -447,6 +450,8 @@ def prepare_observations(table: DetectionTable, config: LinkConfig = LinkConfig(
     n_in = len(table)
     ok = np.isfinite(table.ra_deg) & np.isfinite(table.dec_deg) & np.isfinite(table.mjd)
     rows = np.flatnonzero(ok)
+    if len(rows) == 0:
+        raise ValueError("no observations left after preprocessing")
     sites_all = _site_codes(table)
     sig_all = detection_sigma_arcsec(table, config)
     sites = sites_all[rows]
@@ -626,6 +631,9 @@ class _Cand:
 
 
 _EXT_INNER_ITERATIONS = 4
+# other nights that must confirm a candidate from an elliptical gate (1 let 2 false 5-night links
+# into the blind Sedna control field)
+_ELLIPSE_MIN_CONFIRM = 2
 
 
 def _night_jacobian_planes(obs: Observations, gamma: float, rdot: float, obs_pos: np.ndarray,
@@ -657,20 +665,103 @@ def _night_jacobian_planes(obs: Observations, gamma: float, rdot: float, obs_pos
     return out
 
 
+def _confirm_elliptical_hits(hk: np.ndarray, hn: np.ndarray, hj: np.ndarray, assign: np.ndarray,
+                             obs: Observations, x: np.ndarray, y: np.ndarray, jx: np.ndarray, jy: np.ndarray,
+                             a_mat: np.ndarray, b_vec: np.ndarray, c_prev: np.ndarray,
+                             v_lin: np.ndarray, g0: float, g2: np.ndarray, gamma: float, slack: np.ndarray,
+                             config: LinkConfig) -> None:
+    """For seed rows ``hk`` with candidate detections ``hj`` (night ``hn``) inside elliptical
+    gates: refit each seed with each candidate added (rank-2 update of the normal equations of
+    ``_extend``'s last solve, same linearisation), predict the seed's other candidates, and
+    attach (in ``assign``, in place) the candidate confirmed on the most other nights together
+    with its confirming candidates, one per night, if confirmed on >= _ELLIPSE_MIN_CONFIRM nights."""
+    if len(hk) == 0:
+        return
+    order = np.lexsort((hn, hk))
+    hk, hn, hj = hk[order], hn[order], hj[order]
+    tj = obs.t_yr[hj]
+    fj = tj * (1 + (g0 + c_prev[hk]) / gamma * tj)
+    dfj = tj * tj / gamma
+    knj = -gamma * gamma * g2[hk] * tj * tj
+    one, zero = np.ones_like(tj), np.zeros_like(tj)
+    axj = np.stack([one, zero, fj, zero, jx[hj], jx[hj] * tj + v_lin[hk, 0] * dfj], axis=-1)
+    ayj = np.stack([zero, one, zero, fj, jy[hj], jy[hj] * tj + v_lin[hk, 1] * dfj], axis=-1)
+    wj = 1.0 / obs.sigma[hj] ** 2
+    rx = x[hj] - jx[hj] * knj + v_lin[hk, 0] * c_prev[hk] * dfj
+    ry = y[hj] - jy[hj] * knj + v_lin[hk, 1] * c_prev[hk] * dfj
+    a_h = a_mat[hk] + wj[:, None, None] * (axj[:, :, None] * axj[:, None, :] + ayj[:, :, None] * ayj[:, None, :])
+    b_h = b_vec[hk] + wj[:, None] * (axj * rx[:, None] + ayj * ry[:, None])
+    dscale = 1.0 / np.sqrt(np.einsum("kii->ki", a_h))
+    cov_h = np.linalg.pinv(a_h * dscale[:, :, None] * dscale[:, None, :]) * dscale[:, :, None] * dscale[:, None, :]
+    p_h = np.einsum("kij,kj->ki", cov_h, b_h)
+    # all ordered pairs (a, b) of candidates of the same seed on different nights
+    starts = np.flatnonzero(np.r_[True, np.diff(hk) != 0])
+    sizes = np.diff(np.r_[starts, len(hk)])
+    size_of = np.repeat(sizes, sizes)
+    start_of = np.repeat(starts, sizes)
+    pa = np.repeat(np.arange(len(hk)), size_of)
+    pb = np.repeat(start_of, size_of) + (np.arange(len(pa)) - np.repeat(np.cumsum(size_of) - size_of, size_of))
+    keep = hn[pa] != hn[pb]
+    pa, pb = pa[keep], pb[keep]
+    if len(pa) == 0:
+        return
+    k = hk[pa]
+    pp = p_h[pa]
+    dc = (pp[:, 5] - c_prev[k]) * dfj[pb]
+    dgt = pp[:, 4] + pp[:, 5] * tj[pb] + knj[pb]
+    mx = pp[:, 0] + pp[:, 2] * fj[pb] + v_lin[k, 0] * dc + jx[hj[pb]] * dgt
+    my = pp[:, 1] + pp[:, 3] * fj[pb] + v_lin[k, 1] * dc + jy[hj[pb]] * dgt
+    dx, dy = x[hj[pb]] - mx, y[hj[pb]] - my
+    cxx = np.einsum("pi,pij,pj->p", axj[pb], cov_h[pa], axj[pb])
+    cyy = np.einsum("pi,pij,pj->p", ayj[pb], cov_h[pa], ayj[pb])
+    cxy = np.einsum("pi,pij,pj->p", axj[pb], cov_h[pa], ayj[pb])
+    base = config.link_tol_arcsec + np.hypot(pp[:, 2], pp[:, 3]) * slack[hn[pb]]
+    # the refitted seed may still leave one combination of (dg, c) loose (J and v nearly
+    # parallel near the ecliptic): test the confirming candidate on the refitted ellipse
+    half_tr = 0.5 * (cxx + cyy)
+    disc = np.sqrt(np.maximum(0.25 * (cxx - cyy) ** 2 + cxy * cxy, 0))
+    h_min = base + 3.0 * np.sqrt(np.maximum(half_tr - disc, 0))
+    h_maj = base + 3.0 * np.sqrt(np.maximum(half_tr + disc, 0))
+    ang = 0.5 * np.arctan2(2 * cxy, cxx - cyy)
+    ca, sa = np.cos(ang), np.sin(ang)
+    d = ((dx * ca + dy * sa) / h_maj) ** 2 + ((dy * ca - dx * sa) / h_min) ** 2
+    ok = (d <= 1.0) & (h_min <= config.ext_tol_minor_max_arcsec)
+    pa, pb, d = pa[ok], pb[ok], d[ok]
+    if len(pa) == 0:
+        return
+    # confirmations per candidate: distinct other nights
+    nights_conf = np.unique(np.column_stack([pa, hn[pb]]), axis=0)
+    n_conf = np.bincount(nights_conf[:, 0], minlength=len(hk))
+    for s, sz in zip(starts, sizes):
+        best = s + int(np.argmax(n_conf[s:s + sz]))
+        if n_conf[best] < _ELLIPSE_MIN_CONFIRM:
+            continue
+        kr = hk[best]
+        assign[kr, hn[best]] = hj[best]
+        sel = np.flatnonzero(pa == best)
+        for i in sel[np.argsort(d[sel])[::-1]]:  # best residual per night written last
+            assign[kr, hn[pb[i]]] = hj[pb[i]]
+
+
 def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.ndarray, jx: np.ndarray,
             jy: np.ndarray, trees: list, night_members: list, gamma: float, rdot_s: float, gamma_step: float,
             config: LinkConfig, jplane: np.ndarray) -> list[_Cand]:
     """Batched seed extension. With gdot = -gamma^2 rdot_s + c (total d(1/r)/dt) the model is
 
-        p_i = p0 + v tau_i (1 + (gdot/gamma) tau_i) + J_i (dg + c tau_i - gamma^2 rddot tau_i^2 / 2)
+        p_i = p0 + v tau_i (1 + (gdot/gamma) tau_i) - J_i (dg + c tau_i - gamma^2 rddot tau_i^2 / 2)
 
     where J = dp/dgamma at the step, the tau^2 velocity term is angular-momentum conservation
-    (omega ~ 1/r^2) and rddot = -GM gamma^2 + |v|^2/gamma is two-body radial acceleration. Linear in
+    (omega ~ 1/r^2) and rddot = -GM gamma^2 + |v|^2/gamma is two-body radial acceleration. The
+    bracket is gamma_true(t) - gamma_step(t) to first order in r_true - r_step (the projection is
+    linear in r, so there is no gdot^2/gamma term); a point projected at the step's distance
+    sits at p_true + J (gamma_step - gamma_true), hence the minus sign. Linear in
     (x0, y0, vx, vy, dg, c) given the previous iteration's c and v; Gaussian priors on dg (one grid
     step) and c (bound rdot)."""
     k_n = len(seeds)
     if k_n == 0:
         return []
+    # Sign convention above: dg, c are offsets of the TRUE gamma, gdot from the step's.
+    jx, jy, jplane = -jx, -jy, -jplane
     n_n = len(obs.night_t)
     assign = -np.ones((k_n, n_n), dtype=np.int64)
     for k, s in enumerate(seeds):
@@ -698,20 +789,24 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
         z = np.zeros_like(tau)
         o = np.ones_like(tau)
         prior = np.diag([1e-10, 1e-10, 1e-10, 1e-10, 1.0 / sig_dg ** 2, 1.0 / sig_c ** 2])[None]
-        # The model is linear only given (c, g2), which enter the tau^2 terms. Iterate the solve
-        # to a fixed point on the SAME assignment and leave (c_prev, g2) at the values the final
-        # solve used, so that predictions and residuals below are consistent with ``params``.
-        # Updating them after the solve shifts predictions by v tau^2 dc / gamma: several arcsec
-        # at r < 100 AU, which made seeds lose their own nights.
+        # The model is linear only given (c, g2), which enter the tau^2 terms. c also enters the
+        # angular-momentum term v tau^2 c / gamma; that coupling is linearised about (v_lin,
+        # c_prev) (Gauss-Newton), so the c column and the prediction covariance carry it: without
+        # it a short seed's ellipse in other seasons misses a ~15" component along v (measured on
+        # 2015 RR245). Iterate on the SAME assignment and leave (c_prev, g2, v_lin) at the values
+        # the final solve used, so predictions and residuals below are consistent with ``params``.
         for inner in range(_EXT_INNER_ITERATIONS):
+            v_lin = params[:, 2:4].copy()
             f = tau * (1 + ((g0 + c_prev) / gamma)[:, None] * tau)
+            dfc = tau * tau / gamma
             kn_i = known(tau)
             # design rows for x and y: columns (x0, y0, vx, vy, dg, c)
-            ax = np.stack([o, z, f, z, jxi, jxi * tau], axis=-1)
-            ay = np.stack([z, o, z, f, jyi, jyi * tau], axis=-1)
+            ax = np.stack([o, z, f, z, jxi, jxi * tau + v_lin[:, 0:1] * dfc], axis=-1)
+            ay = np.stack([z, o, z, f, jyi, jyi * tau + v_lin[:, 1:2] * dfc], axis=-1)
             a_mat = np.einsum("kn,kni,knj->kij", w, ax, ax) + np.einsum("kn,kni,knj->kij", w, ay, ay) + prior
-            b_vec = (np.einsum("kn,kni,kn->ki", w, ax, x[ii] - jxi * kn_i)
-                     + np.einsum("kn,kni,kn->ki", w, ay, y[ii] - jyi * kn_i))
+            lin = c_prev[:, None] * dfc
+            b_vec = (np.einsum("kn,kni,kn->ki", w, ax, x[ii] - jxi * kn_i + v_lin[:, 0:1] * lin)
+                     + np.einsum("kn,kni,kn->ki", w, ay, y[ii] - jyi * kn_i + v_lin[:, 1:2] * lin))
             # Jacobi-scale before inverting: columns span 1 (position) to ~1e5 (parallax
             # Jacobian, arcsec per 1/AU), so the raw normal matrix is badly conditioned.
             dscale = 1.0 / np.sqrt(np.einsum("kii->ki", a_mat))
@@ -731,33 +826,70 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
             break
         # predict all nights
         fn = tn[None, :] * (1 + ((g0 + c_prev) / gamma)[:, None] * tn[None, :])
+        dfn = tn[None, :] ** 2 / gamma
         dgt = params[:, 4:5] + params[:, 5:6] * tn[None, :] + known(tn[None, :])
-        pxa = params[:, 0:1] + params[:, 2:3] * fn
-        pya = params[:, 1:2] + params[:, 3:4] * fn
+        dc = (params[:, 5] - c_prev)[:, None] * dfn
+        pxa = params[:, 0:1] + params[:, 2:3] * fn + v_lin[:, 0:1] * dc
+        pya = params[:, 1:2] + params[:, 3:4] * fn + v_lin[:, 1:2] * dc
         jxp = jplane[None, :, 0, 0] + jplane[None, :, 0, 1] * pxa + jplane[None, :, 0, 2] * pya
         jyp = jplane[None, :, 1, 0] + jplane[None, :, 1, 1] * pxa + jplane[None, :, 1, 2] * pya
         px = pxa + jxp * dgt
         py = pya + jyp * dgt
         on = np.ones_like(fn)
         zn = np.zeros_like(fn)
-        gx = np.stack([on, zn, fn, zn, jxp, jxp * tn[None, :]], axis=-1)
-        gy = np.stack([zn, on, zn, fn, jyp, jyp * tn[None, :]], axis=-1)
-        # trace of the 2-D prediction covariance: rotation invariant
-        var = np.einsum("kni,kij,knj->kn", gx, cov, gx) + np.einsum("kni,kij,knj->kn", gy, cov, gy)
-        sp = np.sqrt(np.maximum(var, 0))
+        gx = np.stack([on, zn, fn, zn, jxp, jxp * tn[None, :] + v_lin[:, 0:1] * dfn], axis=-1)
+        gy = np.stack([zn, on, zn, fn, jyp, jyp * tn[None, :] + v_lin[:, 1:2] * dfn], axis=-1)
+        # 2-D prediction covariance; its trace gives a rotation-invariant circular gate
+        cxx = np.einsum("kni,kij,knj->kn", gx, cov, gx)
+        cyy = np.einsum("kni,kij,knj->kn", gy, cov, gy)
+        cxy = np.einsum("kni,kij,knj->kn", gx, cov, gy)
+        sp = np.sqrt(np.maximum(cxx + cyy, 0))
         vabs = np.hypot(params[:, 2], params[:, 3])
-        tol = config.link_tol_arcsec + 3.0 * sp + vabs[:, None] * slack[None, :]
+        base = config.link_tol_arcsec + vabs[:, None] * slack[None, :]
+        tol = base + 3.0 * sp
+        # A short seed leaves (dg, c) set by their priors, so in other seasons its prediction
+        # covariance is a thin ellipse (measured on 2015 RR245: 3-sigma 600-1200" long, 6-13"
+        # wide) that the circular gate above can never accept. Detections inside such ellipses
+        # are only candidates: one is attached only if, refitted with it, the seed also
+        # predicts another candidate on a different night (``_confirm_elliptical_hits``). An
+        # unconfirmed attachment let 40 noise detections per night capture a 500 AU seed.
+        half_tr = 0.5 * (cxx + cyy)
+        disc = np.sqrt(np.maximum(0.25 * (cxx - cyy) ** 2 + cxy * cxy, 0))
+        h_min = base + 3.0 * np.sqrt(np.maximum(half_tr - disc, 0))
+        h_maj = base + 3.0 * np.sqrt(np.maximum(half_tr + disc, 0))
+        ang = 0.5 * np.arctan2(2 * cxy, cxx - cyy)  # major-axis direction
+        ell = ((tol > config.ext_tol_max_arcsec) & (h_min <= config.ext_tol_minor_max_arcsec)
+               & (h_maj <= config.ext_tol_major_max_arcsec))
         new_assign = -np.ones_like(assign)
+        hit_k, hit_n, hit_j = [], [], []
         for n in range(n_n):
             if trees[n] is None:
                 continue
             rows = np.flatnonzero(tol[:, n] <= config.ext_tol_max_arcsec)
+            if len(rows):
+                d, j = trees[n].query(np.column_stack([px[rows, n], py[rows, n]]),
+                                      distance_upper_bound=float(tol[rows, n].max()))
+                good = np.isfinite(d) & (d <= tol[rows, n])
+                new_assign[rows[good], n] = night_members[n][j[good]]
+            rows = np.flatnonzero(ell[:, n])
             if len(rows) == 0:
                 continue
-            d, j = trees[n].query(np.column_stack([px[rows, n], py[rows, n]]),
-                                  distance_upper_bound=float(tol[rows, n].max()))
-            good = np.isfinite(d) & (d <= tol[rows, n])
-            new_assign[rows[good], n] = night_members[n][j[good]]
+            hits = trees[n].query_ball_point(np.column_stack([px[rows, n], py[rows, n]]), h_maj[rows, n])
+            lens = np.fromiter((len(hh) for hh in hits), dtype=np.int64, count=len(hits))
+            if lens.sum() == 0:
+                continue
+            kk = np.repeat(rows, lens)
+            jj = night_members[n][np.fromiter((q for hh in hits for q in hh), dtype=np.int64, count=int(lens.sum()))]
+            dx, dy = x[jj] - px[kk, n], y[jj] - py[kk, n]
+            ca, sa = np.cos(ang[kk, n]), np.sin(ang[kk, n])
+            q = ((dx * ca + dy * sa) / h_maj[kk, n]) ** 2 + ((dy * ca - dx * sa) / h_min[kk, n]) ** 2
+            inside = q <= 1.0
+            hit_k.append(kk[inside])
+            hit_n.append(np.full(int(inside.sum()), n))
+            hit_j.append(jj[inside])
+        if hit_k:
+            _confirm_elliptical_hits(np.concatenate(hit_k), np.concatenate(hit_n), np.concatenate(hit_j), new_assign,
+                                     obs, x, y, jx, jy, a_mat, b_vec, c_prev, v_lin, g0, g2, gamma, slack, config)
         assign = new_assign
     # final residuals with exact per-observation model
     mask = assign >= 0
@@ -765,8 +897,9 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
     tau = obs.t_yr[ii]
     f = tau * (1 + ((g0 + c_prev) / gamma)[:, None] * tau)
     dgt = params[:, 4:5] + params[:, 5:6] * tau + known(tau)
-    rx = x[ii] - (params[:, 0:1] + params[:, 2:3] * f + jx[ii] * dgt)
-    ry = y[ii] - (params[:, 1:2] + params[:, 3:4] * f + jy[ii] * dgt)
+    dc = (params[:, 5] - c_prev)[:, None] * tau * tau / gamma
+    rx = x[ii] - (params[:, 0:1] + params[:, 2:3] * f + v_lin[:, 0:1] * dc + jx[ii] * dgt)
+    ry = y[ii] - (params[:, 1:2] + params[:, 3:4] * f + v_lin[:, 1:2] * dc + jy[ii] * dgt)
     r2 = np.where(mask, rx * rx + ry * ry, 0.0)
     # drop worst outliers beyond tolerance
     bad = mask & (np.sqrt(r2) > config.link_tol_arcsec + 3 * obs.sigma[ii])
@@ -984,7 +1117,7 @@ def _finalize(obs: Observations, table: DetectionTable, c: _Cand, obs_pos: np.nd
     s = obs.sigma[idx]
     rx, ry = res.fun[:len(idx)] * s, res.fun[len(idx):2 * len(idx)] * s
     rms = float(np.sqrt(np.mean(rx * rx + ry * ry)))
-    chi2 = float(np.sum(res.fun[:2 * len(idx)] ** 2))
+    chi2 = float(np.sum(res.fun ** 2))  # includes the rdot prior pseudo-datum, which dof counts
     n_n = int(len(np.unique(obs.night[idx])))
     dof = 2 * len(idx) - 6 + 1
     r = float(np.linalg.norm(x0))
