@@ -828,6 +828,15 @@ def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[in
     out["exposures"]["on_detector"] = st["covered"][fov]
     out["exposures"]["query_failed"] = st["query_failed"][fov]
     out["exposures"]["detected"] = np.array([e in det_expo for e in np.asarray(cov["exposure"])[fov]], bool)
+    nearest = {}
+    if st["lab"] is not None:
+        ce = np.asarray(st["cols"]["exposure"]).astype(str)
+        sep = np.where(np.isfinite(st["lab"]["sep_mid"]), st["lab"]["sep_mid"], st["lab"]["grid_sep"])
+        for e_, s_, m_ in zip(ce, sep, np.asarray(st["cols"]["mag_auto"], float)):
+            if np.isfinite(s_) and s_ < nearest.get(e_, (np.inf, 0))[0]:
+                nearest[e_] = (float(s_), float(m_))
+    out["exposures"]["nearest_meas_sep_arcsec"] = [nearest.get(e, (None, None))[0] for e in np.asarray(cov["exposure"])[fov]]
+    out["exposures"]["nearest_meas_mag"] = [nearest.get(e, (None, None))[1] for e in np.asarray(cov["exposure"])[fov]]
     if st["lab"] is not None:
         tr = truth_rows(st)
         out["truth_detections"] = tr

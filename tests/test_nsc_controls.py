@@ -131,6 +131,25 @@ def test_time_convention_fit_recovers_start_and_mid():
         assert abs(res["delta_s"] - delta) < 5 * res["delta_err_s"] + 1.0
 
 
+def test_time_convention_report_pools_controls_per_instrument():
+    rng = np.random.default_rng(2)
+    res = []
+    for des in ("A", "B"):
+        n = 60
+        rate = rng.uniform(1, 4, n)
+        et = rng.choice([90.0, 300.0], n)
+        mjd = np.r_[np.full(30, 57000.0), np.full(30, 57400.0)] + rng.uniform(0, 50, n)
+        along = rate / 3600 * et / 2 + rng.normal(0, 0.005, n)
+        res.append({"designation": des, "truth_detections": {
+            "mjd": mjd, "instrument": np.full(n, "c4d"), "along_start": along, "along_mid": along - rate / 3600 * et / 2,
+            "cross_mid": np.zeros(n), "rate_arcsec_hr": rate, "exptime": et, "raerr": np.full(n, 0.005),
+            "decerr": np.full(n, 0.005)}})
+    rep = C.time_convention_report(res)
+    assert rep["all"]["n_groups"] == 4
+    assert abs(rep["c4d"]["fit"]["beta"] - 1.0) < 0.1
+    assert abs(rep["c4d"]["median_along_mid"]) < 0.01
+
+
 def test_along_cross_sign_convention():
     a, c = C.along_cross_arcsec(*_offset(10.0, 0.0, 1.0, 0.0), 10.0, 0.0, 0.0, 5.0)
     assert abs(a) < 1e-6 and abs(c + 1.0) < 1e-6  # moving north, +RA (east) is to the right
