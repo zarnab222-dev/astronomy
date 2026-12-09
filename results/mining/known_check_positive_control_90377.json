@@ -1,0 +1,306 @@
+{
+ "verdict": "match",
+ "matches": [
+  {
+   "name": "90377 Sedna",
+   "sources": {
+    "skybot": [
+     0.4217727597413335,
+     0.06418781038821231,
+     0.0030247996699108346
+    ],
+    "mpchecker": [
+     0.8811056443864532,
+     0.6931214617648487,
+     0.30152522485991484
+    ]
+   }
+  }
+ ],
+ "n_queries": 6,
+ "n_errors": 0,
+ "site": "F51",
+ "radius_arcmin": 10.0,
+ "match_arcsec": 30.0,
+ "epochs_mjd": [
+  55433.5607677,
+  56208.5460381,
+  57001.4235634
+ ],
+ "lookups": [
+  {
+   "source": "skybot",
+   "status": "hits",
+   "ra_deg": 53.04645573,
+   "dec_deg": 6.80735703,
+   "mjd_utc": 55433.5607677,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "90377 Sedna",
+     "sep_arcsec": 0.4217727597413335,
+     "kind": "KBO>Detached",
+     "vmag": 21.0,
+     "pos_err_arcsec": 0.741
+    },
+    {
+     "name": "2017 EL50",
+     "sep_arcsec": 162.31750405894707,
+     "kind": "Hungaria",
+     "vmag": 23.3,
+     "pos_err_arcsec": 2.008
+    },
+    {
+     "name": "2025 PH222",
+     "sep_arcsec": 218.8213317135603,
+     "kind": "MB>Outer",
+     "vmag": 24.0,
+     "pos_err_arcsec": 0.0
+    },
+    {
+     "name": "362875 2012 BO91",
+     "sep_arcsec": 294.44464094637533,
+     "kind": "MB>Outer",
+     "vmag": 21.5,
+     "pos_err_arcsec": 0.671
+    },
+    {
+     "name": "593639 2015 TN30",
+     "sep_arcsec": 348.7143406812125,
+     "kind": "MB>Outer",
+     "vmag": 21.7,
+     "pos_err_arcsec": 1.634
+    },
+    {
+     "name": "689510 2013 HJ4",
+     "sep_arcsec": 587.9130555581525,
+     "kind": "MB>Outer",
+     "vmag": 22.7,
+     "pos_err_arcsec": 0.836
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:14Z"
+  },
+  {
+   "source": "skybot",
+   "status": "hits",
+   "ra_deg": 53.99892188,
+   "dec_deg": 6.9464781,
+   "mjd_utc": 56208.5460381,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "90377 Sedna",
+     "sep_arcsec": 0.06418781038821231,
+     "kind": "KBO>Detached",
+     "vmag": 21.0,
+     "pos_err_arcsec": 0.649
+    },
+    {
+     "name": "2017 CB25",
+     "sep_arcsec": 379.75941513949346,
+     "kind": "MB>Inner",
+     "vmag": 21.3,
+     "pos_err_arcsec": 2.324
+    },
+    {
+     "name": "271651 2004 QU12",
+     "sep_arcsec": 429.4573502658873,
+     "kind": "MB>Inner",
+     "vmag": 20.9,
+     "pos_err_arcsec": 0.048
+    },
+    {
+     "name": "124392 2001 QZ181",
+     "sep_arcsec": 482.8550986933302,
+     "kind": "MB>Inner",
+     "vmag": 18.9,
+     "pos_err_arcsec": 1.513
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:18Z"
+  },
+  {
+   "source": "skybot",
+   "status": "hits",
+   "ra_deg": 54.56326303,
+   "dec_deg": 7.06254634,
+   "mjd_utc": 57001.4235634,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "90377 Sedna",
+     "sep_arcsec": 0.0030247996699108346,
+     "kind": "KBO>Detached",
+     "vmag": 20.9,
+     "pos_err_arcsec": 0.553
+    },
+    {
+     "name": "2026 HC16",
+     "sep_arcsec": 165.18784641379676,
+     "kind": "MB>Inner",
+     "vmag": 22.6,
+     "pos_err_arcsec": 0.0
+    },
+    {
+     "name": "2025 UO26",
+     "sep_arcsec": 201.4374056887932,
+     "kind": "Trojan",
+     "vmag": 22.2,
+     "pos_err_arcsec": 1.514
+    },
+    {
+     "name": "81383 2000 GP71",
+     "sep_arcsec": 491.2488670494346,
+     "kind": "MB>Middle",
+     "vmag": 19.2,
+     "pos_err_arcsec": 0.105
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:25Z"
+  },
+  {
+   "source": "mpchecker",
+   "status": "hits",
+   "ra_deg": 53.04645573,
+   "dec_deg": 6.80735703,
+   "mjd_utc": 55433.5607677,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "(90377) Sedna",
+     "sep_arcsec": 0.8811056443864532,
+     "kind": "",
+     "vmag": 21.0,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "2017 EL50",
+     "sep_arcsec": 164.84001875091073,
+     "kind": "",
+     "vmag": 23.3,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "2025 PH222",
+     "sep_arcsec": 219.34224463060656,
+     "kind": "",
+     "vmag": 24.1,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(362875) 2012 BO91",
+     "sep_arcsec": 294.1729168289286,
+     "kind": "",
+     "vmag": 21.4,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(593639) 2015 TN30",
+     "sep_arcsec": 350.37480969465753,
+     "kind": "",
+     "vmag": 21.7,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(689510) 2013 HJ4",
+     "sep_arcsec": 589.2915886532271,
+     "kind": "",
+     "vmag": 22.6,
+     "pos_err_arcsec": null
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:34Z"
+  },
+  {
+   "source": "mpchecker",
+   "status": "hits",
+   "ra_deg": 53.99892188,
+   "dec_deg": 6.9464781,
+   "mjd_utc": 56208.5460381,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "(90377) Sedna",
+     "sep_arcsec": 0.6931214617648487,
+     "kind": "",
+     "vmag": 21.0,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "2017 CB25",
+     "sep_arcsec": 379.44293331490474,
+     "kind": "",
+     "vmag": 21.2,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(271651) 2004 QU12",
+     "sep_arcsec": 428.90057929505747,
+     "kind": "",
+     "vmag": 20.7,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(124392) 2001 QZ181",
+     "sep_arcsec": 484.9738641188188,
+     "kind": "",
+     "vmag": 18.7,
+     "pos_err_arcsec": null
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:39Z"
+  },
+  {
+   "source": "mpchecker",
+   "status": "hits",
+   "ra_deg": 54.56326303,
+   "dec_deg": 7.06254634,
+   "mjd_utc": 57001.4235634,
+   "radius_arcmin": 10.0,
+   "hits": [
+    {
+     "name": "(90377) Sedna",
+     "sep_arcsec": 0.30152522485991484,
+     "kind": "",
+     "vmag": 20.9,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "2026 HC16",
+     "sep_arcsec": 163.36405798672078,
+     "kind": "",
+     "vmag": 22.7,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "2025 UO26",
+     "sep_arcsec": 201.56685616680608,
+     "kind": "",
+     "vmag": 22.5,
+     "pos_err_arcsec": null
+    },
+    {
+     "name": "(81383) 2000 GP71",
+     "sep_arcsec": 492.20246883946396,
+     "kind": "",
+     "vmag": 19.2,
+     "pos_err_arcsec": null
+    }
+   ],
+   "detail": "",
+   "checked_utc": "2026-12-09T17:27:48Z"
+  }
+ ],
+ "expected": "Sedna",
+ "sources_that_found_it": [
+  "mpchecker",
+  "skybot"
+ ],
+ "passed": true
+}
