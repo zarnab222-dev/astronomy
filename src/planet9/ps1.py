@@ -21,6 +21,9 @@ Column conventions (STScI "PS1 Detection table fields" and the API metadata endp
     midpoint: ``obsTime - (TAI-UTC)/86400`` (34 s before 2012-07-01, 35 s after). The
     STScI page says to "add 34 or 35 seconds" to get UTC, which has the sign of the
     UTC->TAI conversion; the code follows the stated TAI scale (UTC = TAI - leap seconds).
+    Checked against 9 JPL-identified asteroids in one 80 s pilot exposure (2014): the
+    along-track offset from JPL Horizons positions at this UTC midpoint is -5 +/- 5 s,
+    which rules out "midpoint UTC" (+35 s), "start TAI" (+40 s) and "start UTC" (+75 s).
   * ``psfFlux`` / ``psfFluxErr`` are in Jansky, so AB mag = -2.5 log10(F / 3631 Jy).
   * ``imageID = 100 * frameID + ccdID``; ``frameID`` identifies a GPC1 exposure.
 """
@@ -610,6 +613,13 @@ class QualityCuts:
     * psf_chisq_max: reduced chi^2 of the PSF fit; a slow distant body is a point source,
       so faint detections far from chi^2~1 are not PSF-like (CR hits, artefacts).
     * bad_info_flag[2,3]: bitmasks, reasons at ``DEFAULT_BAD_INFO_FLAG*``.
+
+    Pilot measurement (RA 37.5, Dec 15, 1 deg^2): on S/N 5-10 detections of static objects
+    that are point-like in their bright epochs, EXT_LIMIT fires on 6.2% and all other
+    non-S/N cuts together reject 10.5% (psfQfPerfect 8.6%), so these defaults keep ~84% of
+    faint point-source detections while removing ~82% of S/N>=5 single-night orphans.
+    Drop EXT_LIMIT (``bad_info_flag=DEFAULT_BAD_INFO_FLAG & ~INFO_FLAG['EXT_LIMIT']``) for
+    completeness-first runs; it alone removes ~36% of the orphans that survive the others.
     """
 
     snr_min: float = 5.0
