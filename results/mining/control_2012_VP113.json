@@ -1,0 +1,51 @@
+{
+ "empirical_tag": "measurement",
+ "results": [
+  {
+   "designation": "2012_VP113",
+   "n_raw": 419980,
+   "n_orphan": 140615,
+   "n_orphan_quality": 18910,
+   "truth_raw": 0,
+   "truth_orphan": 0,
+   "truth_kept": 0,
+   "truth_nights_raw": 0,
+   "truth_nights_kept": 0,
+   "n_links": 0,
+   "link_seconds": 280.2,
+   "score_recovered": false,
+   "score_best_link": -1,
+   "score_purity": 0.0,
+   "score_completeness": 0.0,
+   "score_n_true": 0,
+   "score_n_true_nights": 0,
+   "score_n_link_true_nights": 0,
+   "n_false_links": 0,
+   "diagnostics": {
+    "n_input": 18910,
+    "n_valid": 18910,
+    "n_night_detections": 17241,
+    "n_stationary_removed": 0,
+    "n_obs": 17241,
+    "n_nights": 43,
+    "field_radius_deg": 2.356005780384516,
+    "area_deg2": 2.8625000000000007,
+    "prepare_seconds": 0.07184320001397282,
+    "n_windows": 8,
+    "window_nonlinearity_au": 0.5234974193949037,
+    "n_gamma": 523,
+    "gamma_step": 2.778186334591662e-05,
+    "n_steps": 2424,
+    "n_pairs": 184404202,
+    "n_seeds": 46660,
+    "n_giant_components": 0,
+    "n_search_candidates": 2,
+    "n_deduped_candidates": 1,
+    "n_links": 0,
+    "search_seconds": 280.05715180002153,
+    "fit_seconds": 0.03163519999361597,
+    "total_seconds": 280.1611940000148
+   }
+  }
+ ]
+}

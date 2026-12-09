@@ -1,0 +1,51 @@
+{
+ "empirical_tag": "measurement",
+ "results": [
+  {
+   "designation": "532037",
+   "n_raw": 754987,
+   "n_orphan": 223990,
+   "n_orphan_quality": 37104,
+   "truth_raw": 7,
+   "truth_orphan": 6,
+   "truth_kept": 4,
+   "truth_nights_raw": 5,
+   "truth_nights_kept": 3,
+   "n_links": 0,
+   "link_seconds": 160.5,
+   "score_recovered": false,
+   "score_best_link": -1,
+   "score_purity": 0.0,
+   "score_completeness": 0.0,
+   "score_n_true": 4,
+   "score_n_true_nights": 3,
+   "score_n_link_true_nights": 0,
+   "n_false_links": 0,
+   "diagnostics": {
+    "n_input": 37104,
+    "n_valid": 37104,
+    "n_night_detections": 35892,
+    "n_stationary_removed": 0,
+    "n_obs": 35892,
+    "n_nights": 46,
+    "field_radius_deg": 1.6581384206149608,
+    "area_deg2": 2.5150000000000006,
+    "prepare_seconds": 0.21169920000829734,
+    "n_windows": 6,
+    "window_nonlinearity_au": 0.20941448984508748,
+    "n_gamma": 210,
+    "gamma_step": 6.91900691900697e-05,
+    "n_steps": 431,
+    "n_pairs": 78416593,
+    "n_seeds": 30123,
+    "n_giant_components": 0,
+    "n_search_candidates": 1,
+    "n_deduped_candidates": 1,
+    "n_links": 0,
+    "search_seconds": 160.18336980001186,
+    "fit_seconds": 0.05558399998699315,
+    "total_seconds": 160.4519314999925
+   }
+  }
+ ]
+}

@@ -1,0 +1,348 @@
+{
+ "empirical_tag": "measurement (real archive detections; nulls are the same data with broken parallax)",
+ "survey": "ps1",
+ "source": "data\\archive_cache\\ps1\\pilot_ra37.5_dec15.0_1deg2\\detections.npz",
+ "selection": {
+  "n_raw": 587019,
+  "n_orphan": 202334,
+  "n_orphan_quality": 19633
+ },
+ "config": {
+  "r_min_au": 150.0,
+  "r_max_au": 1500.0,
+  "min_nights": 5,
+  "same_night_radius_arcsec": 1.0,
+  "stationary_radius_arcsec": 1.0,
+  "stationary_min_sep_days": 10.0,
+  "stationary_min_matches": 1,
+  "remove_stationary": true,
+  "default_fwhm_arcsec": 1.1,
+  "astrometric_floor_arcsec": 0.05,
+  "explicit_error_floor_arcsec": 0.0,
+  "default_sigma_arcsec": 0.15,
+  "gamma_tol_arcsec": 1.5,
+  "rdot_tol_arcsec": 1.5,
+  "v_max_factor": 1.0,
+  "season_gap_days": 45.0,
+  "season_max_days": 160.0,
+  "pair_dt_min_days": 8.0,
+  "pair_radius_budget_arcsec": 90.0,
+  "pair_dt_floor_days": 4.0,
+  "cluster_tol_arcsec": 2.5,
+  "seed_min_nights": 3,
+  "max_component_obs": 60,
+  "ext_iterations": 5,
+  "link_tol_arcsec": 1.5,
+  "ext_tol_max_arcsec": 12.0,
+  "search_rms_max_arcsec": 1.5,
+  "final_gather_tol_arcsec": 1.5,
+  "final_outlier_sigma": 5.0,
+  "max_rms_arcsec": 1.0,
+  "max_chi2_dof": null,
+  "require_bound": true,
+  "rdot_prior_frac_escape": 0.5,
+  "max_links": null,
+  "verbose": false
+ },
+ "n_orphans": 19423,
+ "area_deg2": 1.0,
+ "link_seconds": 2.8,
+ "n_links": 0,
+ "links": [],
+ "nulls": {
+  "parallax_flip": {
+   "n_realizations": 1,
+   "counts": {
+    "5": [
+     1
+    ]
+   },
+   "max_n_nights": 5
+  },
+  "parallax_rotate": {
+   "n_realizations": 3,
+   "counts": {
+    "5": [
+     0,
+     0,
+     0
+    ]
+   },
+   "max_n_nights": 0
+  }
+ },
+ "diagnostics": {
+  "n_input": 19423,
+  "n_valid": 19423,
+  "n_night_detections": 18901,
+  "n_stationary_removed": 0,
+  "n_obs": 18901,
+  "n_nights": 41,
+  "field_radius_deg": 0.7394682328951994,
+  "area_deg2": 1.1025000000000003,
+  "prepare_seconds": 0.09864650000235997,
+  "n_windows": 7,
+  "window_nonlinearity_au": 0.1351141337675771,
+  "n_gamma": 56,
+  "gamma_step": 0.00010714285714285719,
+  "n_steps": 56,
+  "n_pairs": 446089,
+  "n_seeds": 1186,
+  "n_giant_components": 0,
+  "n_search_candidates": 0,
+  "n_deduped_candidates": 0,
+  "n_links": 0,
+  "search_seconds": 2.7385383999790065,
+  "fit_seconds": 0.005198600003495812,
+  "total_seconds": 2.843739399977494
+ },
+ "real_counts": {
+  "5": 0
+ },
+ "null_max_n_nights": 5,
+ "above_null": [],
+ "completeness": {
+  "empirical_tag": "simulation (synthetic objects injected into measured orphans at real exposure epochs)",
+  "r_values_au": [
+   200,
+   300,
+   500,
+   800,
+   1200
+  ],
+  "r_mag_values": [
+   20.0,
+   20.5,
+   21.0,
+   21.5,
+   22.0
+  ],
+  "model": {
+   "m50_offset_mag": 0.0,
+   "rolloff_width_mag": 0.19733610863762463,
+   "p_max": 0.6860815522064705,
+   "snr_at_maglim": 5.0,
+   "fwhm_arcsec": 1.1,
+   "astrometric_floor_arcsec": 0.03,
+   "colors": [
+    [
+     "g",
+     0.65
+    ],
+    [
+     "r",
+     0.0
+    ],
+    [
+     "i",
+     -0.2
+    ],
+    [
+     "z",
+     -0.3
+    ],
+    [
+     "y",
+     -0.35
+    ],
+    [
+     "VR",
+     0.1
+    ]
+   ]
+  },
+  "n_per_cell": 20,
+  "injected": [
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ]
+  ],
+  "detectable": [
+   [
+    20,
+    20,
+    20,
+    20,
+    17
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    20
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    19
+   ],
+   [
+    20,
+    20,
+    20,
+    20,
+    15
+   ]
+  ],
+  "recovered": [
+   [
+    20,
+    20,
+    19,
+    7,
+    0
+   ],
+   [
+    20,
+    20,
+    20,
+    14,
+    0
+   ],
+   [
+    20,
+    20,
+    20,
+    10,
+    0
+   ],
+   [
+    20,
+    20,
+    20,
+    9,
+    0
+   ],
+   [
+    20,
+    20,
+    20,
+    7,
+    0
+   ]
+  ],
+  "completeness": [
+   [
+    1.0,
+    1.0,
+    0.95,
+    0.35,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.7,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.5,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.45,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.35,
+    0.0
+   ]
+  ],
+  "linker_efficiency": [
+   [
+    1.0,
+    1.0,
+    0.95,
+    0.35,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.7,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.5,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.45,
+    0.0
+   ],
+   [
+    1.0,
+    1.0,
+    1.0,
+    0.35,
+    0.0
+   ]
+  ],
+  "links_without_injection_per_run": [
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ }
+}

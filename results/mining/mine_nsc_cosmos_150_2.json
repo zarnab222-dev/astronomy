@@ -1,0 +1,102 @@
+{
+ "empirical_tag": "measurement (real archive detections; nulls are the same data with broken parallax)",
+ "survey": "nsc",
+ "source": "data\\archive_cache\\nsc\\nsc_pilot_cosmos_150_2_detections.npz",
+ "selection": {
+  "n_raw": 59685
+ },
+ "config": {
+  "r_min_au": 150.0,
+  "r_max_au": 1500.0,
+  "min_nights": 5,
+  "same_night_radius_arcsec": 1.0,
+  "stationary_radius_arcsec": 1.0,
+  "stationary_min_sep_days": 10.0,
+  "stationary_min_matches": 1,
+  "remove_stationary": true,
+  "default_fwhm_arcsec": 1.1,
+  "astrometric_floor_arcsec": 0.05,
+  "explicit_error_floor_arcsec": 0.0,
+  "default_sigma_arcsec": 0.15,
+  "gamma_tol_arcsec": 1.5,
+  "rdot_tol_arcsec": 1.5,
+  "v_max_factor": 1.0,
+  "season_gap_days": 45.0,
+  "season_max_days": 160.0,
+  "pair_dt_min_days": 8.0,
+  "pair_radius_budget_arcsec": 90.0,
+  "pair_dt_floor_days": 4.0,
+  "cluster_tol_arcsec": 2.5,
+  "seed_min_nights": 3,
+  "max_component_obs": 60,
+  "ext_iterations": 5,
+  "link_tol_arcsec": 1.5,
+  "ext_tol_max_arcsec": 12.0,
+  "search_rms_max_arcsec": 1.5,
+  "final_gather_tol_arcsec": 1.5,
+  "final_outlier_sigma": 5.0,
+  "max_rms_arcsec": 1.0,
+  "max_chi2_dof": null,
+  "require_bound": true,
+  "rdot_prior_frac_escape": 0.5,
+  "max_links": null,
+  "verbose": false
+ },
+ "n_orphans": 59685,
+ "area_deg2": 1.0,
+ "link_seconds": 84.2,
+ "n_links": 0,
+ "links": [],
+ "nulls": {
+  "parallax_flip": {
+   "n_realizations": 1,
+   "counts": {
+    "5": [
+     5
+    ]
+   },
+   "max_n_nights": 5
+  },
+  "parallax_rotate": {
+   "n_realizations": 3,
+   "counts": {
+    "5": [
+     0,
+     0,
+     1
+    ]
+   },
+   "max_n_nights": 5
+  }
+ },
+ "diagnostics": {
+  "n_input": 59685,
+  "n_valid": 59685,
+  "n_night_detections": 56135,
+  "n_stationary_removed": 557,
+  "n_obs": 55578,
+  "n_nights": 123,
+  "field_radius_deg": 0.7069296100400908,
+  "area_deg2": 1.1000000000000003,
+  "prepare_seconds": 0.23619980001240037,
+  "n_windows": 9,
+  "window_nonlinearity_au": 0.8508669579492044,
+  "n_gamma": 352,
+  "gamma_step": 1.704545454545459e-05,
+  "n_steps": 352,
+  "n_pairs": 12644689,
+  "n_seeds": 28825,
+  "n_giant_components": 0,
+  "n_search_candidates": 1,
+  "n_deduped_candidates": 1,
+  "n_links": 0,
+  "search_seconds": 83.92037090001395,
+  "fit_seconds": 0.05293209999217652,
+  "total_seconds": 84.21082060001208
+ },
+ "real_counts": {
+  "5": 0
+ },
+ "null_max_n_nights": 5,
+ "above_null": []
+}

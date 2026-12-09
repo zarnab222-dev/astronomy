@@ -14,7 +14,13 @@ src/planet9/
 ├── dynamics.py     # giant-planet J2 + Touma-Tremaine softened Gauss-wire secular integrator, direct N-body verifier, P9 posterior
 ├── skymap.py       # J2000/Galactic transforms, approximated Pan-STARRS1/ZTF/DES exclusion masks, ranked sky search tiles
 ├── infrared.py     # Planck thermal cooling model (Fortney+16 scaling) + WISE/AKARI/JWST/ACT/SPT-3G/CMB-S4 r^-2 detectability + IRSA TAP
-├── heliolinc.py    # HelioLinC-style parallactic orphan-detection linker + live MAST Pan-STARRS1 DR2 / NOIRLab NSC DR2 harvesters
+├── heliolinc.py    # first linker prototype (superseded by linker.py; its analytic Earth model is off by up to 6.7e-3 AU)
+├── detections.py   # columnar DetectionTable / ExposureTable contract shared by harvesters, linker and controls
+├── ps1.py          # bulk MAST Pan-STARRS1 DR2 single-epoch harvester: paging, quality cuts, orphan selection, per-exposure depth
+├── nsc.py          # anonymous NOIRLab NSC DR2 (DECam) access, all-sky exposure coverage map, server-side orphan harvest
+├── controls.py     # JPL Horizons client + known distant TNOs labelled in real PS1 detections (blind-recovery fields)
+├── linker.py       # scalable barycentric HelioLinC-style linker, full two-body orbit fit, same-data nulls, injection
+├── mining.py       # driver: orphans -> blind link -> nulls -> injection-recovery, and the known-TNO gate
 ├── shift_stack.py  # matched-filter sigma-clipped shift-and-stack detector + Galactic-crowding injection-recovery benchmark
 ├── archive.py      # live ESA Gaia DR3 / VizieR TAP stellar crowding queries + shift-and-stack cadence & archival viewer manifest
 └── pipeline.py     # end-to-end 3-messenger runner emitting results/planet9_report.json and deutan-safe results/dashboard.html
@@ -45,7 +51,7 @@ outputs are written to `results/planet9_report.json` and `results/dashboard.html
   - optical ($r^{-4}$, $R = 3.0\,R_\oplus$, $p_V = 0.5$): ZTF `507 AU`, Pan-STARRS1 `638 AU`, DES `900 AU`, Rubin LSST `1,272 AU`
   - gravitational quadrupole ($r^{-3}$, Cassini `30 m` post-fit floor): `408 AU` median (`251–596 AU` sky range)
   - thermal IR / mm ($r^{-2}$, albedo- and crowding-independent): ACT `226 AU`, AKARI `357 AU`, SPT-3G `390 AU`, CMB-S4 `871 AU`, JWST MIRI `3,757 AU` (follow-up)
-- **archival orphan linking works on real survey noise (measurement + simulation):** `heliolinc.py` strips stationary stars from live MAST Pan-STARRS1 DR2 single-epoch detections and recovers an injected `420 AU` Planet Nine across 5 multi-year epochs at `420.0 AU` (`0.09"` astrometric RMS).
+- **the first linker prototype only passed its own test (measurement):** `heliolinc.py` recovered an injected `420 AU` object because injection and recovery shared the same analytic Earth model, which is off by `2.6e-3` to `6.7e-3 AU` against JPL Horizons over 2010-2026 (arcseconds at `400 AU`). `linker.py` replaces it; see sky mining below.
 
 ## explicit caveats
 
