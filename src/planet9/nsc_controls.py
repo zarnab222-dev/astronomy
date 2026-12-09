@@ -105,11 +105,12 @@ def predicted_band_mag(vmag, band) -> np.ndarray:
 # step 1: candidate controls
 # ---------------------------------------------------------------------------------------------
 
-def sbdb_objects(h_max: float, sb_class: str, *, cache_dir: Path | None) -> list[dict]:
-    """SBDB query API: objects of orbit class ``sb_class`` with H < h_max (elements + H)."""
+def sbdb_objects(h_max: float, sb_class: str, *, cache_dir: Path | None, h_min: float | None = None) -> list[dict]:
+    """SBDB query API: objects of orbit class ``sb_class`` with h_min < H < h_max (elements + H)."""
     import urllib.parse
+    cuts = [f"H|LT|{h_max}"] + ([f"H|GT|{h_min}"] if h_min is not None else [])
     params = {"fields": ",".join(controls.SBDB_FIELDS), "sb-class": sb_class,
-              "sb-cdata": json.dumps({"AND": [f"H|LT|{h_max}"]}, separators=(",", ":"))}
+              "sb-cdata": json.dumps({"AND": cuts}, separators=(",", ":"))}
     url = controls.SBDB_QUERY_URL + "?" + urllib.parse.urlencode(params)
     payload = json.loads(controls.cached_get(url, "sbdb", cache_dir))
     if "fields" not in payload:
