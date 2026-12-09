@@ -174,12 +174,19 @@ def screen_two_body(orbits: Sequence[Mapping], exp: ExposureTable, *, grid: np.n
         vm = (1 - w[:, 0]) * tr["v"][lo] + w[:, 0] * tr["v"][lo + 1]
         mag = predicted_band_mag(vm, exp.band[ei])
         keep = (sep <= fov[ei] + margin_deg) & (exp.maglim[ei] >= mag - depth_margin)
-        ei = np.unique(ei[keep])
-        if len(ei) == 0:
+        rr = (1 - w[:, 0]) * tr["r"][lo] + w[:, 0] * tr["r"][lo + 1]
+        tight = keep & (sep <= fov[ei]) & (exp.maglim[ei] >= mag) & (rr >= r_min)
+        if not keep.any():
             continue
+        ei_t = np.unique(ei[tight])
+        n_t = len(np.unique(np.char.add(inst[ei_t], nights_all[ei_t].astype(str)))) if len(ei_t) else 0
+        r_med = float(np.median(rr[tight])) if tight.any() else float("nan")
+        v_med = float(np.median(vm[tight])) if tight.any() else float("nan")
+        ei = np.unique(ei[keep])
         nights = np.unique(np.char.add(inst[ei], nights_all[ei].astype(str)))
         out.append({"pdes": orb["pdes"], "full_name": orb.get("full_name", ""), "H": orb["H"],
-                    "n_exposures": int(len(ei)), "n_nights": int(len(nights)),
+                    "a": orb["a"], "e": orb["e"], "n_exposures": int(len(ei)), "n_nights": int(len(nights)),
+                    "n_nights_tight": int(n_t), "r_median_tight_au": r_med, "v_median_tight": v_med,
                     "r_min_au": float(tr["r"][days].min()), "v_min": float(tr["v"][days].min()),
                     "instruments": sorted(set(inst[ei].tolist())),
                     "exposure_index": ei.tolist()})
@@ -219,8 +226,26 @@ def eph_lookup(eph: controls.Ephemeris, mjd: np.ndarray) -> np.ndarray:
     return np.array([lut.get(k, -1) for k in np.round(np.asarray(mjd, float), 8)], np.int64)
 
 
-def horizons_coverage(designation: str, exp: ExposureTable, exp_index: Sequence[int], *, cache_dir: Path | None,
-                      mjd_range: tuple[float, float] = (56150.0, 58850.0)) -> dict:
+GRID_RANGE = (56150.0, 58850.0)  # 2012-08-28 .. 2019-09-18, brackets every NSC DR2 exposure
+
+
+def horizons_grids(designation: str, sites: Iterable[str], *, cache_dir: Path | None) -> dict[str, controls.Ephemeris]:
+    return {s: horizons_grid_site(designation, s, *GRID_RANGE, cache_dir=cache_dir) for s in sorted(set(sites))}
+
+
+def grid_place(grids: Mapping[str, controls.Ephemeris], instrument: np.ndarray, mjd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Place from the daily Horizons grid of each row's site (cubic Hermite, ~0.2 arcsec)."""
+    inst = np.asarray(instrument).astype(str)
+    ra, dec = np.full(len(inst), np.nan), np.full(len(inst), np.nan)
+    for site, eph in grids.items():
+        m = np.array([HORIZONS_SITE.get(i, "W84") == site for i in inst], bool)
+        if m.any():
+            ra[m], dec[m] = eph.interpolate(np.asarray(mjd, float)[m])
+    return ra, dec
+
+
+def horizons_coverage(designation: str, exp: ExposureTable, exp_index: Sequence[int], *,
+                      grids: Mapping[str, controls.Ephemeris]) -> dict:
     """Horizons daily grid per site, interpolated to each screened exposure's mid-time. An exposure
     covers the place when the place is inside the containing circle; ``inside_inscribed`` marks the
     conservative subset. ``deep`` compares the 5-sigma limit with the predicted band magnitude.
@@ -231,7 +256,7 @@ def horizons_coverage(designation: str, exp: ExposureTable, exp_index: Sequence[
                                                     "rate_ra", "rate_dec")}
     for site in sorted({HORIZONS_SITE[i] for i in inst}):
         m = np.array([HORIZONS_SITE[i] == site for i in inst])
-        eph = horizons_grid_site(designation, site, *mjd_range, cache_dir=cache_dir)
+        eph = grids[site]
         t = np.asarray(exp.mjd, float)[idx[m]]
         ra, dec = eph.interpolate(t)
         rows["pred_ra"][m], rows["pred_dec"][m] = ra, dec
@@ -253,3 +278,499 @@ def horizons_coverage(designation: str, exp: ExposureTable, exp_index: Sequence[
 def count_nights(cov: Mapping[str, np.ndarray], mask: np.ndarray) -> int:
     key = np.char.add(np.asarray(cov["instrument"]).astype(str)[mask], np.asarray(cov["night"])[mask].astype(str))
     return int(len(np.unique(key)))
+
+
+# ---------------------------------------------------------------------------------------------
+# step 2: every NSC measurement near the predicted place, labelled
+# ---------------------------------------------------------------------------------------------
+
+NIGHT_SELECT = (
+    "o.id AS objectid, o.ndet, o.deltamjd, o.flags AS o_flags, o.ra AS o_ra, o.dec AS o_dec, "
+    "m.measid, m.ra, m.dec, m.raerr, m.decerr, m.mjd, m.filter, m.mag_auto, m.magerr_auto, "
+    "m.exposure, m.ccdnum, m.fwhm, m.flags, e.exptime, e.fwhm AS exp_fwhm, e.instrument"
+)
+
+
+def night_meas_sql(ra: float, dec: float, radius_deg: float, mjd_lo: float, mjd_hi: float) -> str:
+    """All measurements (no quality or orphan cuts) of catalogue objects whose mean position lies
+    in a cone, restricted to one night. A moving-object measurement absorbed into a static object
+    is caught because that object's mean position sits within ~1 arcsec of the measurement."""
+    return (f"SELECT {NIGHT_SELECT} FROM nsc_dr2.object AS o "
+            "JOIN nsc_dr2.meas AS m ON m.objectid = o.id "
+            "JOIN nsc_dr2.exposure AS e ON e.exposure = m.exposure "
+            f"WHERE q3c_radial_query(o.ra, o.dec, {ra:.7f}, {dec:.7f}, {radius_deg:.6f}) "
+            f"AND m.mjd > {mjd_lo:.6f} AND m.mjd < {mjd_hi:.6f}")
+
+
+def night_queries(cov: Mapping[str, np.ndarray], mask: np.ndarray, pad_arcsec: float = 90.0) -> list[dict]:
+    """One cone per (instrument, night) over the exposures in ``mask``."""
+    out = []
+    inst = np.asarray(cov["instrument"]).astype(str)
+    night = np.asarray(cov["night"]).astype(np.int64)
+    for key in sorted(set(zip(inst[mask].tolist(), night[mask].tolist()))):
+        m = mask & (inst == key[0]) & (night == key[1])
+        u = _unit(cov["pred_ra"][m], cov["pred_dec"][m]).mean(axis=0)
+        ra, dec = _radec(u[None, :])
+        sep = controls.angsep_deg(cov["pred_ra"][m], cov["pred_dec"][m], ra[0], dec[0]).max()
+        t = np.asarray(cov["mjd_start"])[m]
+        out.append({"instrument": key[0], "night": int(key[1]), "ra": float(ra[0]), "dec": float(dec[0]),
+                    "radius_deg": float(sep + pad_arcsec * ARCSEC), "mjd_lo": float(t.min() - 0.02),
+                    "mjd_hi": float(t.max() + np.asarray(cov["exptime"])[m].max() / 86400 + 0.02)})
+    return out
+
+
+def fetch_night_meas(queries: Sequence[Mapping], *, cache_dir: Path, workers: int = 2) -> tuple[list[dict], list[dict]]:
+    """Run the night cones (at most 2 in flight). Returns (results, errors); a failed query is
+    listed in errors and never treated as an empty night."""
+    def one(q):
+        try:
+            sql = night_meas_sql(q["ra"], q["dec"], q["radius_deg"], q["mjd_lo"], q["mjd_hi"])
+            return nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300)), None
+        except Exception as exc:  # noqa: BLE001 - recorded as an error, never as empty
+            return None, f"{type(exc).__name__}: {str(exc)[:300]}"
+    with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
+        res = list(pool.map(one, queries))
+    ok, err = [], []
+    for q, (cols, e) in zip(queries, res):
+        if e:
+            err.append({**q, "error": e})
+        else:
+            ok.append({**q, "cols": cols})
+    return ok, err
+
+
+def concat_cols(parts: Iterable[Mapping[str, np.ndarray]]) -> dict[str, np.ndarray]:
+    """Concatenate parsed CSV column dicts, de-duplicated on ``measid``."""
+    parts = [p for p in parts if p and len(p.get("measid", ())) > 0]
+    if not parts:
+        return {}
+    keys = list(parts[0].keys())
+    cat = {}
+    for k in keys:
+        vals = [np.asarray(p[k]) for p in parts]
+        if any(v.dtype.kind in "US" for v in vals):
+            vals = [v.astype(str) for v in vals]
+        cat[k] = np.concatenate(vals)
+    _, first = np.unique(cat["measid"].astype(str), return_index=True)
+    first.sort()
+    return {k: v[first] for k, v in cat.items()}
+
+
+def label_meas(cols: Mapping[str, np.ndarray], eph_start: Mapping[str, controls.Ephemeris],
+               eph_mid: Mapping[str, controls.Ephemeris], *, match_arcsec: float,
+               convention: str = "mid") -> dict[str, np.ndarray]:
+    """Offsets of every measurement from the Horizons place at the exposure start (``mjd``) and at
+    mid-exposure (``mjd + exptime/2``), per site (``eph_*`` keyed by Horizons site code, rows at
+    exactly those times). Truth = the nearest measurement within ``match_arcsec`` of the place at
+    the ``convention`` time, at most one per exposure."""
+    n = len(cols["measid"])
+    inst = np.asarray(cols["instrument"]).astype(str)
+    t0 = np.asarray(cols["mjd"], float)
+    tm = t0 + np.asarray(cols["exptime"], float) / 2 / 86400
+    keys = ("sep_start", "sep_mid", "along_start", "cross_start", "along_mid", "cross_mid", "rate_arcsec_hr",
+            "rate_ra", "rate_dec", "pred_vmag", "pred_r_au", "pred_ra_mid", "pred_dec_mid")
+    out = {k: np.full(n, np.nan) for k in keys}
+    sites = np.array([HORIZONS_SITE.get(i, "W84") for i in inst])
+    for site in sorted(set(sites.tolist())):
+        m = sites == site
+        for tag, t, eph in (("start", t0, eph_start.get(site)), ("mid", tm, eph_mid.get(site))):
+            if eph is None:
+                continue
+            j = eph_lookup(eph, t[m])
+            ok = j >= 0
+            rows = np.flatnonzero(m)[ok]
+            jj = j[ok]
+            out[f"sep_{tag}"][rows] = controls.angsep_deg(cols["ra"][rows], cols["dec"][rows],
+                                                         eph.ra_deg[jj], eph.dec_deg[jj]) * 3600
+            a, c = along_cross_arcsec(cols["ra"][rows], cols["dec"][rows], eph.ra_deg[jj], eph.dec_deg[jj],
+                                      eph.rate_ra_cosdec[jj], eph.rate_dec[jj])
+            out[f"along_{tag}"][rows], out[f"cross_{tag}"][rows] = a, c
+            if tag == "mid":
+                out["rate_arcsec_hr"][rows] = eph.rate_arcsec_hr[jj]
+                out["rate_ra"][rows], out["rate_dec"][rows] = eph.rate_ra_cosdec[jj], eph.rate_dec[jj]
+                out["pred_vmag"][rows], out["pred_r_au"][rows] = eph.vmag[jj], eph.r_au[jj]
+                out["pred_ra_mid"][rows], out["pred_dec_mid"][rows] = eph.ra_deg[jj], eph.dec_deg[jj]
+    sep = out[f"sep_{convention}"]
+    truth = np.zeros(n, bool)
+    expo = np.asarray(cols["exposure"]).astype(str)
+    cand = np.flatnonzero(np.isfinite(sep) & (sep <= match_arcsec))
+    for e in np.unique(expo[cand]):
+        c = cand[expo[cand] == e]
+        truth[c[np.argmin(sep[c])]] = True
+    out["truth"] = truth
+    return out
+
+
+def exposure_coverage(cols: Mapping[str, np.ndarray], sep_arcsec: np.ndarray, truth: np.ndarray,
+                      exposures: Sequence[str], *, cover_arcsec: float = 60.0, min_cover: int = 3) -> np.ndarray:
+    """Per exposure in ``exposures``: True when the catalogue holds >= ``min_cover`` measurements
+    from that exposure within ``cover_arcsec`` of the place (the place fell on a working CCD) or a
+    true detection. ``sep_arcsec`` must be measured from the place at each row's own time.
+    Exposures whose night query failed must be excluded by the caller, not passed as uncovered."""
+    expo = np.asarray(cols.get("exposure", np.zeros(0, str))).astype(str)
+    sep = np.asarray(sep_arcsec, float)
+    near = expo[np.isfinite(sep) & (sep < cover_arcsec)]
+    names, counts = np.unique(near, return_counts=True)
+    n_near = dict(zip(names.tolist(), counts.tolist()))
+    det = set(expo[np.asarray(truth, bool)].tolist())
+    return np.array([n_near.get(e, 0) >= min_cover or e in det for e in np.asarray(exposures).astype(str)], bool)
+
+
+# ---------------------------------------------------------------------------------------------
+# step 3: what the orphan selection costs
+# ---------------------------------------------------------------------------------------------
+
+ORPHAN_CUT_ORDER = ("deltamjd", "o_flags", "flags", "fwhm_ratio", "magerr")
+
+
+def _orphan_defaults() -> dict:
+    import inspect
+    p = inspect.signature(nsc.orphan_sql).parameters
+    return {k: p[k].default for k in ("max_deltamjd", "max_flags", "fwhm_ratio", "max_magerr")}
+
+
+def orphan_cut_failures(cols: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Offline mirror of every cut in ``nsc.orphan_sql`` at its own defaults: one boolean column per
+    cut, True where the row FAILS it (missing values fail, as SQL comparisons with NULL do).
+    ``kept`` is the conjunction of passes."""
+    d = _orphan_defaults()
+    f = lambda k: np.asarray(cols[k], float)
+    lo, hi = d["fwhm_ratio"]
+    with np.errstate(invalid="ignore"):
+        fail = {
+            "deltamjd": ~(f("deltamjd") < d["max_deltamjd"]),
+            "o_flags": ~(f("o_flags") <= d["max_flags"]),
+            "flags": ~(f("flags") <= d["max_flags"]),
+            "fwhm_ratio": ~((f("fwhm") >= lo * f("exp_fwhm")) & (f("fwhm") <= hi * f("exp_fwhm"))),
+            "magerr": ~(f("magerr_auto") <= d["max_magerr"]),
+        }
+    fail["kept"] = ~np.any(np.column_stack([fail[k] for k in ORPHAN_CUT_ORDER]), axis=1)
+    return fail
+
+
+def selection_losses(cols: Mapping[str, np.ndarray], truth: np.ndarray, nights: np.ndarray,
+                     harvested_ids: set[str] | None = None) -> dict:
+    """True detections (and nights) before and after the orphan selection. Every loss is attributed
+    to the first failing cut in ``ORPHAN_CUT_ORDER``; each cut is also counted on its own. With
+    ``harvested_ids`` (measids actually returned by ``orphan_sql``) the offline mirror is checked
+    against the server."""
+    truth = np.asarray(truth, bool)
+    nights = np.asarray(nights)
+    fail = orphan_cut_failures(cols)
+    kept = fail["kept"] & truth
+    first = np.full(len(truth), "", dtype=object)
+    for k in reversed(ORPHAN_CUT_ORDER):
+        first[fail[k]] = k
+    lost = truth & ~fail["kept"]
+    out = {"n_true_all_meas": int(truth.sum()), "n_true_nights_all_meas": int(len(np.unique(nights[truth]))),
+           "n_true_orphan_selected": int(kept.sum()),
+           "n_true_nights_orphan_selected": int(len(np.unique(nights[kept]))),
+           "lost_first_cut": {k: int(np.sum(lost & (first == k))) for k in ORPHAN_CUT_ORDER},
+           "fail_each_cut": {k: int(np.sum(truth & fail[k])) for k in ORPHAN_CUT_ORDER}}
+    if harvested_ids is not None:
+        ids = np.asarray(cols["measid"]).astype(str)
+        got = np.array([i in harvested_ids for i in ids], bool)
+        out["n_true_in_harvest"] = int(np.sum(truth & got))
+        out["mirror_vs_server_disagree"] = int(np.sum(truth & (got != fail["kept"])))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------
+# time convention
+# ---------------------------------------------------------------------------------------------
+
+def time_convention_fit(along_start: np.ndarray, rate_arcsec_hr: np.ndarray, exptime_s: np.ndarray,
+                        group: np.ndarray, sigma_arcsec: np.ndarray, *, clip: float = 5.0) -> dict:
+    """Weighted least squares on true detections, along-track offset from the place at ``mjd``:
+
+        along = c_group + delta * rate + beta * rate * exptime / 2      (rate in arcsec/s)
+
+    beta = 1 if ``mjd`` is the exposure start and the measured centroid is the mid-exposure place;
+    beta = 0 if ``mjd`` is already mid-exposure. delta (s) absorbs a constant clock offset (e.g. a
+    TAI/UTC mix-up). c_group (one per object and season) absorbs along-track orbit error.
+    Rows beyond ``clip`` sigma of the fit are dropped iteratively."""
+    y = np.asarray(along_start, float)
+    rate = np.asarray(rate_arcsec_hr, float) / 3600.0
+    x2 = rate * np.asarray(exptime_s, float) / 2.0
+    g = np.unique(np.asarray(group).astype(str), return_inverse=True)[1]
+    s = np.asarray(sigma_arcsec, float)
+    keep = np.isfinite(y) & np.isfinite(rate) & np.isfinite(x2) & np.isfinite(s) & (s > 0)
+    ng = int(g.max()) + 1 if len(g) else 0
+    res: dict = {"n": 0}
+    for _ in range(10):
+        X = np.column_stack([np.eye(ng)[g[keep]], rate[keep], x2[keep]]) if keep.any() else np.zeros((0, ng + 2))
+        used = X[:, :ng].any(axis=0)
+        X = np.column_stack([X[:, :ng][:, used], X[:, ng:]])
+        if len(X) <= X.shape[1]:
+            return {"n": int(keep.sum()), "error": "too few rows for the fit"}
+        w = 1.0 / s[keep]
+        coef, *_ = np.linalg.lstsq(X * w[:, None], y[keep] * w, rcond=None)
+        r = (y - np.column_stack([np.eye(ng)[g][:, used], rate, x2]) @ coef) / s
+        dof = int(keep.sum() - X.shape[1])
+        chi2 = float(np.sum(r[keep] ** 2))
+        scale = math.sqrt(max(chi2 / dof, 1.0))
+        new = keep & (np.abs(r) <= clip * scale)
+        cov = np.linalg.inv((X * w[:, None]).T @ (X * w[:, None])) * scale ** 2
+        res = {"n": int(keep.sum()), "n_groups": int(used.sum()), "delta_s": float(coef[-2]),
+               "delta_err_s": float(math.sqrt(cov[-2, -2])), "beta": float(coef[-1]),
+               "beta_err": float(math.sqrt(cov[-1, -1])), "chi2_dof": chi2 / dof, "error_scale": scale,
+               "n_clipped": int(np.sum(np.isfinite(y) & ~new & np.isfinite(r)))}
+        if np.array_equal(new, keep):
+            break
+        keep = new
+    return res
+
+
+# ---------------------------------------------------------------------------------------------
+# step 4: labelled orphan field, blind run
+# ---------------------------------------------------------------------------------------------
+
+def seasons_from_times(mjd: np.ndarray, gap_days: float = 120.0, pad_days: float = 5.0) -> list[tuple[float, float]]:
+    t = np.sort(np.asarray(mjd, float))
+    if len(t) == 0:
+        return []
+    cuts = np.flatnonzero(np.diff(t) > gap_days) + 1
+    return [(float(c[0] - pad_days), float(c[-1] + pad_days)) for c in np.split(t, cuts)]
+
+
+def season_box(grid: controls.Ephemeris, span: tuple[float, float], margin_deg: float) -> tuple[float, float, float, float]:
+    t = np.arange(span[0], span[1] + 0.5, 1.0)
+    ra, dec = grid.interpolate(t)
+    return controls.path_box(ra, dec, margin_deg)
+
+
+def union_area_deg2(boxes: Sequence[tuple[float, float, float, float]], step_deg: float = 0.01) -> float:
+    """Sky area of a union of RA/Dec boxes (RA may wrap), by sampling a grid in (RA, sin Dec)."""
+    if not boxes:
+        return 0.0
+    dec_lo, dec_hi = min(b[2] for b in boxes), max(b[3] for b in boxes)
+    s = np.arange(math.sin(math.radians(dec_lo)), math.sin(math.radians(dec_hi)), math.radians(step_deg))
+    ra = np.arange(0.0, 360.0, step_deg)
+    hit = 0
+    for sv in s:
+        d = math.degrees(math.asin(sv))
+        row = np.zeros(len(ra), bool)
+        for b in boxes:
+            if b[2] <= d <= b[3]:
+                row |= controls._in_box(ra, np.full(len(ra), d), *b)
+        hit += int(row.sum())
+    return hit * step_deg * math.degrees(math.radians(step_deg))
+
+
+def label_field_rows(field: DetectionTable, truth_ids: Mapping[str, Mapping[str, float]]) -> DetectionTable:
+    """Copy the truth label and the Horizons r/V onto orphan rows by ``measid`` (scoring only)."""
+    ids = np.asarray(field.det_id).astype(str)
+    extra = dict(field.extra)
+    extra["truth"] = np.array([i in truth_ids for i in ids], bool)
+    for k in ("pred_r_au", "pred_vmag"):
+        extra[k] = np.array([truth_ids[i][k] if i in truth_ids else np.nan for i in ids], float)
+    return DetectionTable(**{c: getattr(field, c) for c in field._columns}, survey=field.survey, extra=extra)
+
+
+def _jsonable(o):
+    if isinstance(o, dict):
+        return {str(k): _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_jsonable(v) for v in o]
+    if isinstance(o, np.ndarray):
+        return _jsonable(o.tolist())
+    if isinstance(o, (np.floating, float)):
+        return None if not np.isfinite(o) else float(o)
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, np.bool_):
+        return bool(o)
+    return o
+
+
+def build_labels(designation: str, exp: ExposureTable, exp_index: Sequence[int], *, cache: Path,
+                 match_arcsec: float = 1.0, cand_arcsec: float = 20.0) -> dict:
+    """Steps 1-3 for one control: Horizons coverage, every nearby NSC measurement, labels at both
+    time conventions, per-exposure coverage on the detector, nights available."""
+    inst_all = np.asarray(exp.extra["instrument"]).astype(str)
+    idx = np.asarray(exp_index, np.int64)
+    grids = horizons_grids(designation, (HORIZONS_SITE[i] for i in inst_all[idx]), cache_dir=cache)
+    cov = horizons_coverage(designation, exp, idx, grids=grids)
+    qmask = cov["inside_fov"] & (cov["r_au"] >= 0)
+    queries = night_queries(cov, qmask)
+    ok, err = fetch_night_meas(queries, cache_dir=cache / "sql")
+    failed_nights = {(e["instrument"], e["night"]) for e in err}
+    cols = concat_cols([o["cols"] for o in ok])
+    out = {"designation": designation, "grids": grids, "cov": cov, "queries": queries, "query_errors": err,
+           "cols": cols}
+    if not cols:
+        out.update(lab=None, covered=np.zeros(len(idx), bool), query_failed=np.zeros(len(idx), bool))
+        return out
+    # grid places first (cheap), exact Horizons only for rows that can matter
+    inst = np.asarray(cols["instrument"]).astype(str)
+    t0 = np.asarray(cols["mjd"], float)
+    tm = t0 + np.asarray(cols["exptime"], float) / 2 / 86400
+    gra, gdec = grid_place(grids, inst, tm)
+    gsep = controls.angsep_deg(cols["ra"], cols["dec"], gra, gdec) * 3600
+    cand = gsep < cand_arcsec
+    eph_s, eph_m = {}, {}
+    sites = np.array([HORIZONS_SITE.get(i, "W84") for i in inst])
+    for site in sorted(set(sites[cand].tolist())):
+        m = cand & (sites == site)
+        eph_s[site] = horizons_times_site(designation, site, t0[m], cache_dir=cache)
+        eph_m[site] = horizons_times_site(designation, site, tm[m], cache_dir=cache)
+    lab = label_meas(cols, eph_s, eph_m, match_arcsec=match_arcsec)
+    lab["grid_sep"] = gsep
+    expo = np.asarray(cov["exposure"]).astype(str)
+    covered = exposure_coverage(cols, gsep, lab["truth"], expo)
+    qfail = np.array([(i, int(n)) in failed_nights for i, n in zip(cov["instrument"], cov["night"])], bool)
+    out.update(lab=lab, covered=covered & qmask & ~qfail, query_failed=qfail & qmask)
+    return out
+
+
+def available_summary(st: Mapping) -> dict:
+    cov = st["cov"]
+    fov = cov["inside_fov"]
+    cvd, deep, qf = st["covered"], cov["deep"], st["query_failed"]
+    r = {"n_screened_exposures": int(len(fov)),
+         "nights_inside_fov_deep": count_nights(cov, fov & deep),
+         "nights_inside_inscribed_deep": count_nights(cov, cov["inside_inscribed"] & deep),
+         "nights_on_detector": count_nights(cov, cvd),
+         "nights_available": count_nights(cov, cvd & deep),
+         "exposures_available": int(np.sum(cvd & deep)),
+         "nights_query_failed": count_nights(cov, qf),
+         "r_au_range": [float(np.nanmin(cov["r_au"][fov])) if fov.any() else None,
+                        float(np.nanmax(cov["r_au"][fov])) if fov.any() else None],
+         "vmag_range": [float(np.nanmin(cov["vmag"][fov])) if fov.any() else None,
+                        float(np.nanmax(cov["vmag"][fov])) if fov.any() else None]}
+    lab = st.get("lab")
+    if lab is not None:
+        truth = lab["truth"]
+        inst = np.asarray(st["cols"]["instrument"]).astype(str)
+        nights = nsc.night_id(np.asarray(st["cols"]["mjd"], float), inst)
+        r["n_true_meas"] = int(truth.sum())
+        r["nights_detected_any_cut"] = int(len(np.unique(np.char.add(inst[truth], nights[truth].astype(str)))))
+    return r
+
+
+def truth_rows(st: Mapping) -> dict[str, np.ndarray]:
+    """Per true detection: identifiers, timing, rates, offsets at both conventions, cut columns."""
+    c, lab = st["cols"], st["lab"]
+    t = np.asarray(lab["truth"], bool)
+    keep = ("measid", "objectid", "exposure", "instrument", "filter", "mjd", "exptime", "ra", "dec", "raerr", "decerr",
+            "mag_auto", "magerr_auto", "ndet", "deltamjd", "o_flags", "flags", "fwhm", "exp_fwhm", "ccdnum")
+    out = {k: np.asarray(c[k])[t] for k in keep}
+    for k in ("sep_start", "sep_mid", "along_start", "cross_start", "along_mid", "cross_mid", "rate_arcsec_hr",
+              "pred_vmag", "pred_r_au"):
+        out[k] = np.asarray(lab[k])[t]
+    fail = orphan_cut_failures(c)
+    for k in ORPHAN_CUT_ORDER + ("kept",):
+        out[f"cut_{k}" if k != "kept" else "orphan_kept"] = fail[k][t]
+    return out
+
+
+def harvest_field(st: Mapping, *, cache: Path, margin_deg: float = 0.1, seasons: Sequence[int] | None = None,
+                  tile_deg: float = 0.25) -> dict:
+    """Orphans (``nsc.orphan_sql`` cuts, unchanged) in a box per observing season along the path,
+    each restricted to that season's time span. Returns the labelled field and the season list."""
+    cov = st["cov"]
+    avail = st["covered"] & cov["deep"]
+    spans = seasons_from_times(cov["mjd_mid"][avail])
+    nights_per = []
+    for a, b in spans:
+        m = avail & (cov["mjd_mid"] >= a) & (cov["mjd_mid"] <= b)
+        nights_per.append(count_nights(cov, m))
+    use = list(range(len(spans))) if seasons is None else list(seasons)
+    site = "W84" if "W84" in st["grids"] else sorted(st["grids"])[0]
+    parts, info, errors = [], [], []
+    for k in use:
+        span = spans[k]
+        box = season_box(st["grids"][site], span, margin_deg)
+        rec = {"season": k, "mjd_span": span, "box": box, "area_deg2": controls.box_area_deg2(box),
+               "nights_available": nights_per[k]}
+        try:
+            det = nsc.harvest_orphans(*box, tile_deg=tile_deg, workers=2, cache_dir=cache / "sql")
+        except Exception as exc:  # noqa: BLE001 - a failed harvest is recorded, never an empty field
+            rec["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+            errors.append(rec)
+            info.append(rec)
+            continue
+        t = np.asarray(det.extra["mjd_start"], float)
+        det = det.select((t >= span[0]) & (t <= span[1]))
+        rec["n_orphans"] = len(det)
+        info.append(rec)
+        parts.append(det)
+    field = DetectionTable.concat(parts) if parts else None
+    if field is not None:
+        _, first = np.unique(field.det_id, return_index=True)
+        field = field.select(np.sort(first))
+    truth_ids = {}
+    if st.get("lab") is not None:
+        lab, c = st["lab"], st["cols"]
+        for j in np.flatnonzero(lab["truth"]):
+            truth_ids[str(c["measid"][j])] = {"pred_r_au": float(lab["pred_r_au"][j]), "pred_vmag": float(lab["pred_vmag"][j])}
+    if field is not None:
+        field = label_field_rows(field, truth_ids)
+    return {"field": field, "seasons": info, "season_nights_all": nights_per, "errors": errors,
+            "area_deg2_union": union_area_deg2([r["box"] for r in info if "error" not in r]),
+            "truth_ids": truth_ids}
+
+
+def _link_row(l) -> dict:
+    return {k: (float(v) if isinstance(v, (float, np.floating)) else v) for k, v in l.summary().items()} | {
+        "mjd_ref": float(l.mjd_ref), "mag_median": l.mag_median, "chi2_dof": float(l.chi2 / max(l.dof, 1))}
+
+
+def run_blind(field: DetectionTable, config, *, area_deg2: float) -> dict:
+    """Blind link (labels stripped, ``mining.nsc_orphans``) and score as ``mining.run_control`` does."""
+    from .linker import link
+    from .mining import nsc_orphans, true_barycentric_r_au
+    blind = nsc_orphans(field)
+    assert "truth" not in blind.extra
+    diag: dict = {}
+    t0 = time.perf_counter()
+    links = link(blind, config, diagnostics=diag)
+    seconds = time.perf_counter() - t0
+    score = controls.score_recovery([l.det_ids for l in links], field, min_nights=config.min_nights)
+    out = {"n_orphans": len(field), "n_links": len(links), "link_seconds": round(seconds, 1),
+           **{f"score_{k}": v for k, v in dataclasses.asdict(score).items()}}
+    truth = np.asarray(field.extra["truth"], bool)
+    codes = np.asarray(blind.extra["obs_code"]).astype(str)
+    row = {d: i for i, d in enumerate(field.det_id)}
+    if score.best_link >= 0:
+        best = links[score.best_link]
+        out["best_link"] = _link_row(best)
+        out["true_r_au"] = true_barycentric_r_au(field, best.mjd_ref, site=codes[truth])
+        out["true_r_au_definition"] = ("mining.true_barycentric_r_au: barycentric distance at the link's reference "
+                                       "epoch from Horizons heliocentric r at each truth detection; same quantity as best_link.r_au")
+        rows = np.array([row[d] for d in best.det_ids])
+        out["best_link_rows"] = {"measid": field.det_id[rows], "mjd": field.mjd[rows], "ra": field.ra_deg[rows],
+                                 "dec": field.dec_deg[rows], "band": field.band[rows], "mag": field.mag[rows],
+                                 "obs_code": codes[rows], "truth": truth[rows]}
+    true_ids = set(field.det_id[truth])
+    others = []
+    for k, l in enumerate(links):
+        if k == score.best_link or (set(l.det_ids) & true_ids):
+            continue
+        rows = np.array([row[d] for d in l.det_ids])
+        others.append(dict(_link_row(l), detections=[
+            {"measid": str(field.det_id[i]), "mjd": float(field.mjd[i]), "ra_deg": float(field.ra_deg[i]),
+             "dec_deg": float(field.dec_deg[i]), "band": str(field.band[i]), "mag": float(field.mag[i])} for i in rows]))
+    out["other_links"] = others
+    out["n_false_links"] = len(others)
+    out["false_links_per_deg2"] = len(others) / area_deg2 if area_deg2 > 0 else None
+    out["diagnostics"] = {k: v for k, v in diag.items() if isinstance(v, (int, float, str))}
+    out["_links"] = links
+    return out
+
+
+def known_check(best_rows: Mapping[str, np.ndarray], designation: str) -> dict:
+    """``known.check_track`` on the linked detections' observed places, at the site holding most of them."""
+    from . import known
+    codes = np.asarray(best_rows["obs_code"]).astype(str)
+    names, counts = np.unique(codes, return_counts=True)
+    site = str(names[np.argmax(counts)])
+    m = codes == site
+    pts = list(zip(np.asarray(best_rows["ra"], float)[m], np.asarray(best_rows["dec"], float)[m],
+                   np.asarray(best_rows["mjd"], float)[m]))
+    res = known.check_track(pts, site=site)
+    names_found = [x["name"] for x in res["matches"]]
+    key = lambda s: "".join(str(s).upper().replace("(", " ").replace(")", " ").split())
+    res["designation"] = designation
+    res["names_object"] = any(key(designation) in key(n) or key(n) in key(designation) for n in names_found)
+    return res
