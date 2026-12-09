@@ -351,7 +351,7 @@ class NscDetectionModel:
 
 
 def calibrate_detection(pairs: Mapping[str, np.ndarray], *, bin_edges=tuple(np.arange(-5.0, 2.51, 0.5)),
-                        min_pairs_exposure: int = 40) -> tuple[NscDetectionModel, dict]:
+                        min_pairs_exposure: int = 40, max_width: float = 1.0) -> tuple[NscDetectionModel, dict]:
     """MEASUREMENT: fit the detection model to (star, CCD) pairs and report how well one curve
     describes different exposures and instruments."""
     dm, st, inst, ex = (np.asarray(pairs[k]) for k in ("dm", "status", "instrument", "exposure"))
@@ -362,7 +362,9 @@ def calibrate_detection(pairs: Mapping[str, np.ndarray], *, bin_edges=tuple(np.a
         groups[str(i)] = inst == i
     for name, m in groups.items():
         fit = fit_recovery(dm[m], st[m] == STATUS_PASS)
-        if not np.all(np.isfinite(fit)):
+        if not np.all(np.isfinite(fit)) or not (-2.0 < fit[0] < 2.0 and fit[1] < max_width):
+            # no roll-off near the CCD limit (seen for 90Prime at 170, 35): not a usable curve
+            report["instruments"][f"{name}_rejected"] = {"n_pairs": int(m.sum()), "fit": list(map(float, fit))}
             continue
         curves[name] = fit
         b = np.clip(np.searchsorted(edges, dm[m], side="right") - 1, 0, len(edges) - 2)
