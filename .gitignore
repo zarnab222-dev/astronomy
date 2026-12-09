@@ -1,0 +1,14 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Large or volatile runtime caches (keep primary JPL snapshot & results!)
+data/archive_cache/
+*.log
+.DS_Store
+Thumbs.db

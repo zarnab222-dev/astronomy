@@ -1,0 +1,25 @@
+[project]
+name = "planet9"
+version = "0.1.0"
+description = "Empirical eTNO clustering, dynamical perturbation modeling, and sky-search prioritization for Planet Nine"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatchling.build.targets.wheel]
+packages = ["src/planet9"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
