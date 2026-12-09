@@ -326,15 +326,15 @@ def fetch_night_meas(queries: Sequence[Mapping], *, cache_dir: Path, workers: in
     def one(q):
         sql = night_meas_sql(q["ra"], q["dec"], q["radius_deg"], q["mjd_lo"], q["mjd_hi"])
         last = ""
-        for attempt in range(4):
+        for attempt in range(8):
             try:
                 return nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300)), None
             except Exception as exc:  # noqa: BLE001 - recorded as an error, never as empty
                 last = f"{type(exc).__name__}: {str(exc)[:300]}"
                 # the server reports its own connection-pool exhaustion as HTTP 400; that one is transient
-                if "too many clients" not in last or attempt == 3:
+                if "too many clients" not in last or attempt == 7:
                     break
-                time.sleep(retry_wait_s * (attempt + 1))
+                time.sleep(min(retry_wait_s * (attempt + 1), 120.0))
         return None, last
     with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
         res = list(pool.map(one, queries))
@@ -897,6 +897,42 @@ def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[in
     out["status"] = "linked"
     out["seconds_total"] = round(time.perf_counter() - t_start, 1)
     return _jsonable(out)
+
+
+def time_convention_report(results: Sequence[Mapping], floor_arcsec: float = 0.01) -> dict:
+    """Pooled time-convention fit over every control's true detections, per instrument and overall.
+    Groups (intercepts) are object x season (gap > 120 d)."""
+    rows = []
+    for r in results:
+        tr = r.get("truth_detections")
+        if not tr:
+            continue
+        t = np.asarray(tr["mjd"], float)
+        order = np.argsort(t)
+        season = np.zeros(len(t), int)
+        season[order] = np.cumsum(np.r_[0, np.diff(t[order]) > 120])
+        for k in range(len(t)):
+            rows.append((r["designation"], season[k], str(tr["instrument"][k]), float(tr["along_start"][k]),
+                         float(tr["along_mid"][k]), float(tr["cross_mid"][k]), float(tr["rate_arcsec_hr"][k]),
+                         float(tr["exptime"][k]), float(tr["raerr"][k]), float(tr["decerr"][k])))
+    if not rows:
+        return {"n": 0}
+    des, sea, inst, a0, am, cm, rate, et, re, de = (np.array(x) for x in zip(*rows))
+    a0, am, cm, rate, et, re, de = (np.asarray(x, float) for x in (a0, am, cm, rate, et, re, de))
+    sig = np.sqrt(0.5 * (re ** 2 + de ** 2) + floor_arcsec ** 2)
+    group = np.char.add(np.char.add(des.astype(str), "|"), sea.astype(str))
+    out = {"model": "along_start = c[object,season] + delta*rate + beta*rate*exptime/2; beta=1: mjd is exposure start, "
+                    "beta=0: mjd is mid-exposure", "sigma": f"catalogue raerr/decerr (+{floor_arcsec} arcsec in quadrature)",
+           "all": time_convention_fit(a0, rate, et, group, sig)}
+    for i in np.unique(inst):
+        m = inst == i
+        shift = rate[m] / 3600 * et[m] / 2
+        out[str(i)] = {"fit": time_convention_fit(a0[m], rate[m], et[m], group[m], sig[m]),
+                       "n": int(m.sum()), "median_along_start": float(np.median(a0[m])),
+                       "median_along_mid": float(np.median(am[m])), "median_cross": float(np.median(cm[m])),
+                       "median_predicted_half_exposure_shift": float(np.median(shift)),
+                       "exptime_values": sorted(set(et[m].tolist())), "rate_range_arcsec_hr": [float(rate[m].min()), float(rate[m].max())]}
+    return out
 
 
 def main(argv: Sequence[str] | None = None) -> None:
