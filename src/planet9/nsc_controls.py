@@ -1107,6 +1107,34 @@ def time_convention_report(results: Sequence[Mapping], floor_arcsec: float = 0.0
     return out
 
 
+def truth_window_nights(mjd: np.ndarray, config=None) -> dict:
+    """Distinct nights of the given (orphan-selected) true detections in each of the linker's own
+    season windows (``linker._season_windows``, read-only). A window with fewer than
+    ``seed_min_nights`` nights cannot seed a link, so if no window reaches it the object is lost to
+    cadence however clean its detections are."""
+    from . import linker as _linker
+    if config is None:
+        from .mining import CONTROL_CONFIG
+        config = dataclasses.replace(CONTROL_CONFIG, r_max_au=150.0)
+    nights =np.unique(np.floor(np.asarray(mjd, float) - 0.5))
+    if len(nights) == 0:
+        return {"n_nights": 0, "window_nights": [], "max_window_nights": 0,
+                "seed_min_nights": config.seed_min_nights, "seedable": False}
+    wins = _linker._season_windows(nights / _linker.DAYS_PER_YR, config)
+    per = [int(len(w)) for w in wins]
+    mx = max(per, default=1)
+    return {"n_nights": int(len(nights)), "window_nights": per, "max_window_nights": mx,
+            "seed_min_nights": config.seed_min_nights, "seedable": mx >= config.seed_min_nights}
+
+
+def _truth_windows(r: Mapping) -> dict | None:
+    t = r.get("truth_detections")
+    if not t:
+        return None
+    kept = np.asarray(t["orphan_kept"], bool)
+    return truth_window_nights(np.asarray(t["mjd"], float)[kept])
+
+
 def summarize(results: Sequence[Mapping], sample: Mapping, *, r_band: tuple[float, float] = (45.0, 150.0)) -> dict:
     """Control table, recovered fraction (exact binomial 95%) over eligible in-band controls, false
     links per deg2 over the linked fields, pooled time-convention fit."""
@@ -1134,7 +1162,8 @@ def summarize(results: Sequence[Mapping], sample: Mapping, *, r_band: tuple[floa
             "field_n_orphans": r.get("field_n_orphans"), "link_seconds": b.get("link_seconds"),
             "known_check": (r.get("known_check") or {}).get("verdict"),
             "known_check_names_object": (r.get("known_check") or {}).get("names_object"),
-            "selection_lost_first_cut": r.get("selection_harvested_seasons", {}).get("lost_first_cut")})
+            "selection_lost_first_cut": r.get("selection_harvested_seasons", {}).get("lost_first_cut"),
+            "truth_season_windows": _truth_windows(r)})
     def in_band(t):
         return t["r_helio_au"] is not None and r_band[0] <= t["r_helio_au"] < r_band[1]
     elig = [t for t in table if t["eligible"] and t["status"] == "linked" and in_band(t)]

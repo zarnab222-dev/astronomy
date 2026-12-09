@@ -281,3 +281,15 @@ def test_two_body_track_matches_kepler_geometry():
     tr = C.two_body_track(orb, np.array([57000.0]), earth)
     assert tr["r"][0] == pytest.approx(50.0) and tr["delta"][0] == pytest.approx(50.0)
     assert tr["v"][0] == pytest.approx(5.0 + 5 * math.log10(2500.0))
+
+
+def test_truth_window_nights_cadence_loss():
+    # 7 nights spread 1-2 per season cannot seed a link (seed_min_nights = 3)
+    sparse = np.array([57055.36, 57509.2, 57511.34, 57780.35, 57850.35, 58530.3, 58640.2])
+    w = C.truth_window_nights(sparse)
+    assert w["n_nights"] == 7 and not w["seedable"] and w["max_window_nights"] < w["seed_min_nights"]
+    # several detections on one night count once; three nights inside a fortnight can seed
+    dense = np.array([57000.1, 57000.12, 57004.1, 57012.1, 57300.1])
+    w = C.truth_window_nights(dense)
+    assert w["n_nights"] == 4 and w["max_window_nights"] == 3 and w["seedable"]
+    assert C.truth_window_nights(np.array([]))["seedable"] is False
