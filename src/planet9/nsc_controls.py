@@ -319,15 +319,23 @@ def night_queries(cov: Mapping[str, np.ndarray], mask: np.ndarray, pad_arcsec: f
     return out
 
 
-def fetch_night_meas(queries: Sequence[Mapping], *, cache_dir: Path, workers: int = 2) -> tuple[list[dict], list[dict]]:
+def fetch_night_meas(queries: Sequence[Mapping], *, cache_dir: Path, workers: int = 2,
+                     retry_wait_s: float = 30.0) -> tuple[list[dict], list[dict]]:
     """Run the night cones (at most 2 in flight). Returns (results, errors); a failed query is
     listed in errors and never treated as an empty night."""
     def one(q):
-        try:
-            sql = night_meas_sql(q["ra"], q["dec"], q["radius_deg"], q["mjd_lo"], q["mjd_hi"])
-            return nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300)), None
-        except Exception as exc:  # noqa: BLE001 - recorded as an error, never as empty
-            return None, f"{type(exc).__name__}: {str(exc)[:300]}"
+        sql = night_meas_sql(q["ra"], q["dec"], q["radius_deg"], q["mjd_lo"], q["mjd_hi"])
+        last = ""
+        for attempt in range(4):
+            try:
+                return nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300)), None
+            except Exception as exc:  # noqa: BLE001 - recorded as an error, never as empty
+                last = f"{type(exc).__name__}: {str(exc)[:300]}"
+                # the server reports its own connection-pool exhaustion as HTTP 400; that one is transient
+                if "too many clients" not in last or attempt == 3:
+                    break
+                time.sleep(retry_wait_s * (attempt + 1))
+        return None, last
     with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
         res = list(pool.map(one, queries))
     ok, err = [], []
@@ -683,13 +691,21 @@ def harvest_field(st: Mapping, *, cache: Path, margin_deg: float = 0.1, seasons:
         box = season_box(st["grids"][site], span, margin_deg)
         rec = {"season": k, "mjd_span": span, "box": box, "area_deg2": controls.box_area_deg2(box),
                "nights_available": nights_per[k]}
-        try:
-            det = nsc.harvest_orphans(*box, tile_deg=tile_deg, workers=2, cache_dir=cache / "sql")
-        except Exception as exc:  # noqa: BLE001 - a failed harvest is recorded, never an empty field
-            rec["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        det = None
+        for attempt in range(4):  # finished tiles are cached, so a retry only redoes the failed ones
+            try:
+                det = nsc.harvest_orphans(*box, tile_deg=tile_deg, workers=2, cache_dir=cache / "sql")
+                break
+            except Exception as exc:  # noqa: BLE001 - a failed harvest is recorded, never an empty field
+                rec["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                if "too many clients" not in rec["error"] or attempt == 3:
+                    break
+                time.sleep(30.0 * (attempt + 1))
+        if det is None:
             errors.append(rec)
             info.append(rec)
             continue
+        rec.pop("error", None)
         t = np.asarray(det.extra["mjd_start"], float)
         det = det.select((t >= span[0]) & (t <= span[1]))
         rec["n_orphans"] = len(det)
@@ -801,6 +817,17 @@ def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[in
     out: dict = {"designation": designation, "empirical_tag": "measurement", "match_arcsec": match_arcsec,
                  "config": dataclasses.asdict(config), "coverage": available_summary(st),
                  "night_query_errors": st["query_errors"]}
+    cov = st["cov"]
+    det_expo = set()
+    if st["lab"] is not None:
+        det_expo = set(np.asarray(st["cols"]["exposure"]).astype(str)[np.asarray(st["lab"]["truth"], bool)].tolist())
+    fov = cov["inside_fov"]
+    out["exposures"] = {k: np.asarray(cov[k])[fov] for k in (
+        "exposure", "instrument", "band", "night", "mjd_mid", "exptime", "maglim", "pred_band_mag", "sep_deg",
+        "inside_inscribed", "deep", "r_au", "vmag")}
+    out["exposures"]["on_detector"] = st["covered"][fov]
+    out["exposures"]["query_failed"] = st["query_failed"][fov]
+    out["exposures"]["detected"] = np.array([e in det_expo for e in np.asarray(cov["exposure"])[fov]], bool)
     if st["lab"] is not None:
         tr = truth_rows(st)
         out["truth_detections"] = tr
