@@ -774,3 +774,129 @@ def known_check(best_rows: Mapping[str, np.ndarray], designation: str) -> dict:
     res["designation"] = designation
     res["names_object"] = any(key(designation) in key(n) or key(n) in key(designation) for n in names_found)
     return res
+
+
+# ---------------------------------------------------------------------------------------------
+# driver
+# ---------------------------------------------------------------------------------------------
+
+def _season_mask(t: np.ndarray, seasons: Sequence[Mapping]) -> np.ndarray:
+    m = np.zeros(len(t), bool)
+    for s in seasons:
+        if "error" not in s:
+            m |= (t >= s["mjd_span"][0]) & (t <= s["mjd_span"][1])
+    return m
+
+
+def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[int], *, cache: Path,
+                    config=None, match_arcsec: float = 1.0, min_nights: int = 5,
+                    seasons: Sequence[int] | None = None, margin_deg: float = 0.1, do_link: bool = True,
+                    do_known: bool = True) -> dict:
+    """MEASUREMENT: steps 1-5 for one known object; truth labels are used only for scoring."""
+    from .mining import CONTROL_CONFIG
+    if config is None:
+        config = dataclasses.replace(CONTROL_CONFIG, r_max_au=150.0)
+    t_start = time.perf_counter()
+    st = build_labels(designation, exp, exp_index, cache=cache, match_arcsec=match_arcsec)
+    out: dict = {"designation": designation, "empirical_tag": "measurement", "match_arcsec": match_arcsec,
+                 "config": dataclasses.asdict(config), "coverage": available_summary(st),
+                 "night_query_errors": st["query_errors"]}
+    if st["lab"] is not None:
+        tr = truth_rows(st)
+        out["truth_detections"] = tr
+        inst = np.asarray(st["cols"]["instrument"]).astype(str)
+        nights = np.char.add(inst, nsc.night_id(np.asarray(st["cols"]["mjd"], float), inst).astype(str))
+        out["selection_all_nights"] = selection_losses(st["cols"], st["lab"]["truth"], nights)
+    n_av = out["coverage"]["nights_available"]
+    out["eligible"] = bool(n_av >= min_nights)
+    if not out["eligible"] or not do_link:
+        out["status"] = "below_threshold" if not out["eligible"] else "labels_only"
+        out["seconds_total"] = round(time.perf_counter() - t_start, 1)
+        return _jsonable(out)
+    hv = harvest_field(st, cache=cache, margin_deg=margin_deg, seasons=seasons)
+    out["seasons"] = hv["seasons"]
+    out["season_nights_all"] = hv["season_nights_all"]
+    out["seasons_used"] = list(range(len(hv["season_nights_all"]))) if seasons is None else list(seasons)
+    out["field_area_deg2_union"] = hv["area_deg2_union"]
+    out["harvest_errors"] = hv["errors"]
+    field = hv["field"]
+    if hv["errors"]:
+        out["status"] = "harvest_failed"
+        out["seconds_total"] = round(time.perf_counter() - t_start, 1)
+        return _jsonable(out)
+    # selection losses restricted to the harvested seasons, checked against the server's rows
+    c, lab = st["cols"], st["lab"]
+    inst = np.asarray(c["instrument"]).astype(str)
+    in_seasons = _season_mask(np.asarray(c["mjd"], float), hv["seasons"])
+    in_box = np.zeros(len(in_seasons), bool)
+    for s in hv["seasons"]:
+        m = (np.asarray(c["mjd"], float) >= s["mjd_span"][0]) & (np.asarray(c["mjd"], float) <= s["mjd_span"][1])
+        in_box |= m & controls._in_box(np.asarray(c["o_ra"], float), np.asarray(c["o_dec"], float), *s["box"])
+    nights = np.char.add(inst, nsc.night_id(np.asarray(c["mjd"], float), inst).astype(str))
+    sub = {k: np.asarray(v)[in_box] for k, v in c.items()}
+    out["selection_harvested_seasons"] = selection_losses(
+        sub, np.asarray(lab["truth"])[in_box], nights[in_box],
+        harvested_ids=set(np.asarray(field.det_id).astype(str)) if field is not None else set())
+    out["selection_harvested_seasons"]["n_true_outside_season_boxes"] = int(np.sum(lab["truth"] & ~in_box))
+    cov = st["cov"]
+    avail = st["covered"] & cov["deep"] & _season_mask(cov["mjd_mid"], hv["seasons"])
+    out["nights_available_in_field"] = count_nights(cov, avail)
+    if field is None or len(field) == 0:
+        out["status"] = "empty_field"
+        return _jsonable(out)
+    truth = np.asarray(field.extra["truth"], bool)
+    out["field_n_orphans"] = len(field)
+    out["field_n_true"] = int(truth.sum())
+    print(f"[{designation}] linking {len(field)} orphans, {int(truth.sum())} true, "
+          f"{out['field_area_deg2_union']:.2f} deg2", flush=True)
+    blind = run_blind(field, config, area_deg2=hv["area_deg2_union"])
+    links = blind.pop("_links")
+    out["blind"] = blind
+    out["recovered"] = bool(blind["score_recovered"])
+    if "best_link" in blind:
+        b, br = blind["best_link"], blind["best_link_rows"]
+        out["nights_linked"] = blind["score_n_link_true_nights"]
+        out["fitted_minus_true_r_au"] = b["r_au"] - blind["true_r_au"]
+        # magnitude consistency against the prediction (V -> band with the red template)
+        pv = np.array([field.extra["pred_vmag"][list(field.det_id).index(d)] for d in br["measid"]])
+        resid = np.asarray(br["mag"], float) - predicted_band_mag(pv, br["band"])
+        out["best_link_mag_minus_pred"] = {str(bd): float(np.nanmedian(resid[np.asarray(br["band"]) == bd]))
+                                           for bd in np.unique(br["band"])}
+        if do_known and out["recovered"]:
+            try:
+                out["known_check"] = known_check(br, designation)
+            except Exception as exc:  # noqa: BLE001
+                out["known_check"] = {"verdict": "error", "detail": f"{type(exc).__name__}: {exc}"}
+    out["status"] = "linked"
+    out["seconds_total"] = round(time.perf_counter() - t_start, 1)
+    return _jsonable(out)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    import argparse
+    p = argparse.ArgumentParser(description="NSC DR2 known-object control")
+    p.add_argument("designation")
+    p.add_argument("--screen", type=Path, required=True, help="screen_two_body JSON")
+    p.add_argument("--exposures", type=Path, required=True)
+    p.add_argument("--cache", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--match-arcsec", type=float, default=1.0)
+    p.add_argument("--seasons", type=int, nargs="*")
+    p.add_argument("--labels-only", action="store_true")
+    p.add_argument("--no-known", action="store_true")
+    a = p.parse_args(argv)
+    rows = {r["pdes"].strip(): r for r in json.loads(a.screen.read_text())["rows"]}
+    exp = ExposureTable.load(a.exposures)
+    row = rows[a.designation]
+    res = run_nsc_control(a.designation, exp, row["exposure_index"], cache=a.cache, match_arcsec=a.match_arcsec,
+                          seasons=a.seasons, do_link=not a.labels_only, do_known=not a.no_known)
+    res["screen"] = {k: v for k, v in row.items() if k != "exposure_index"}
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(res, indent=1), encoding="utf-8")
+    print(json.dumps({k: res.get(k) for k in ("designation", "status", "eligible", "recovered", "nights_linked",
+                                              "fitted_minus_true_r_au", "seconds_total")}))
+    print(json.dumps(res.get("coverage")))
+
+
+if __name__ == "__main__":
+    main()
