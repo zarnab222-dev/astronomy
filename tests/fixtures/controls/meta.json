@@ -1,0 +1,6 @@
+{
+ "match_radius_arcsec": 1.0,
+ "n_truth": 6,
+ "n_frames": 10,
+ "source": "PS1 DR2 Detection rows (MAST) near Sedna's Horizons position in 10 frames, 2010-2014"
+}
