@@ -57,6 +57,7 @@ MAX_DELTAMJD = 0.3  # orphan_sql default
 FWHM_RATIO = (0.75, 1.75)  # orphan_sql default
 MAX_MAGERR = 0.25  # orphan_sql default
 STATUS_NONE, STATUS_FLAGGED, STATUS_FAIL, STATUS_PASS = 0, 1, 2, 3
+LOST_KEYS = ("absorbed", "multi_night_cluster", "flagged_member", "clusters", "clusters_multi_member", "present_rows")
 # object-table magnitude column per NSC filter name
 BAND_MAG_COLUMN = {"u": "umag", "g": "gmag", "r": "rmag", "i": "imag", "z": "zmag", "Y": "ymag", "VR": "vrmag"}
 INSTRUMENT_SITE = {"c4d": "W84", "k4m": "695", "ksb": "695"}
@@ -495,6 +496,10 @@ def catalogue_filter(inj_id: np.ndarray, u: np.ndarray, mjd: np.ndarray, status:
     lost["absorbed"] = int((is_pass & absorbed[comp]).sum())
     lost["multi_night_cluster"] = int((is_pass & ~absorbed[comp] & multi[comp]).sum())
     lost["flagged_member"] = int((is_pass & ~absorbed[comp] & ~multi[comp] & flagged[comp]).sum())
+    size = np.bincount(comp, minlength=nc)
+    lost["clusters"] = int(nc)
+    lost["clusters_multi_member"] = int((size > 1).sum())
+    lost["present_rows"] = int(len(present))
     return keep, lost
 
 
@@ -645,7 +650,7 @@ def simulate_rows(env: CellEnvironment, objs: Sequence[L.SyntheticObject], *, co
     tt = L.utc_to_tt_mjd(e_mjd)
     rows = []
     stage = {k: np.zeros(len(objs), int) for k in ("nights_on_ccd", "nights_detected", "nights_catalogued", "nights_in_box")}
-    lost_tot = {"absorbed": 0, "multi_night_cluster": 0, "flagged_member": 0}
+    lost_tot = {k: np.zeros(len(objs), int) for k in LOST_KEYS}
     for k, o in enumerate(objs):
         d = L.astrometric_directions(o.x0, o.v0, o.mjd_tt_ref, tt, obs)
         u = d / np.linalg.norm(d, axis=1, keepdims=True)
@@ -676,8 +681,8 @@ def simulate_rows(env: CellEnvironment, objs: Sequence[L.SyntheticObject], *, co
             + (rng.normal(0, 1, len(q)) * err[:, 1] / L.ARCSEC_PER_RAD)[:, None] * b[2]
         un /= np.linalg.norm(un, axis=1, keepdims=True)
         keep, lost = catalogue_filter(np.zeros(len(q), int), un, e_mjd[q], status, env.absorber_tree, env.r_assoc_arcsec)
-        for kk in lost:
-            lost_tot[kk] += lost[kk]
+        for kk in lost_tot:
+            lost_tot[kk][k] = lost.get(kk, 0)
         stage["nights_catalogued"][k] = len(np.unique(nk[keep]))
         ra, dec = L.vec_to_radec(un[keep])
         inb = env.box.contains(ra, dec)
@@ -742,7 +747,8 @@ def nsc_completeness(orphans_raw: DetectionTable, box: Box, config: L.LinkConfig
     base = _minimal(orphans_raw)
     mjd_ref = float(np.median(env.chips.mjd))
     n_runs = int(math.ceil(n_per_point / n_per_run))
-    per_run, lost_rows = [], {"absorbed": 0, "multi_night_cluster": 0, "flagged_member": 0}
+    per_run = []
+    lost_rows = {k: np.zeros(len(r_values), int) for k in LOST_KEYS}  # per distance
     r_fit = []
     for run in range(n_runs):
         t0 = time.perf_counter()
@@ -756,7 +762,8 @@ def nsc_completeness(orphans_raw: DetectionTable, box: Box, config: L.LinkConfig
                 objs.extend(new)
         inj, info = simulate_rows(env, objs, colors=colors, seed=seed * 7777 + run, min_nights=config.min_nights)
         for kk in lost_rows:
-            lost_rows[kk] += info["rows_lost"][kk]
+            for o in objs:
+                lost_rows[kk][cell_of[o.inj_id][0]] += info["rows_lost"][kk][o.inj_id]
         table = DetectionTable.concat([base, inj]) if len(inj) else base
         inj_id = np.asarray(table.extra["inj_id"], np.int64)
         blind = nsc_orphans(table)
@@ -802,7 +809,13 @@ def nsc_completeness(orphans_raw: DetectionTable, box: Box, config: L.LinkConfig
             "detected": "... with >= min_nights nights holding a measurement passing the orphan_sql cuts",
             "catalogued": "... after association / deltamjd / object-flag losses",
             "detectable": "... after dropping rows outside the box (linker input)"},
-        "rows_lost_in_catalogue": lost_rows,
+        "catalogue_rows_by_distance": {k: v.tolist() for k, v in lost_rows.items()},
+        "catalogue_rows_definitions": {"absorbed": "passing rows lost: cluster within r_assoc of a catalogue object",
+                                       "multi_night_cluster": "passing rows lost: own measurements chained over >= 0.3 d",
+                                       "flagged_member": "passing rows lost: cluster holds a flagged measurement",
+                                       "clusters": "same-object FoF clusters (NSC objects the mover makes)",
+                                       "clusters_multi_member": "clusters holding > 1 measurement",
+                                       "present_rows": "measurements present (any status)"},
         "completeness": (tot["recovered"] / np.maximum(inj, 1)).tolist(),
         "completeness_ci95_clopper_pearson": clopper_pearson(tot["recovered"], inj).tolist(),
         "linker_efficiency": (tot["recovered"] / np.maximum(tot["detectable"], 1)).tolist(),
