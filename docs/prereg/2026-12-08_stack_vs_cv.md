@@ -78,3 +78,12 @@ m50(alt) - m50(baseline) on the same injected objects, paired-bootstrap 95% inte
 injection results are **simulation on measured background**. any known object recovered in the
 field is a **measurement**. note: this field is one of the deep fields another group has already
 stacked, so it is a method benchmark, not a search for new objects.
+
+## amendments
+
+- 2026-12-08, before any arm was scored: the owner raised the disk allowance to about 100 GB.
+  raw downloads are now kept (limit 60 GB for this benchmark). patch size and windows unchanged.
+- 2026-12-08, before any arm was scored: the owner made all gpu and colab use conditional on an
+  external (gemini neon) review and then their own explicit approval. "local gpu only" in the
+  data section above is therefore withdrawn: all arms are developed and timed on cpu until a
+  specific gpu request is approved. any gpu use will be listed here with its approval date.
