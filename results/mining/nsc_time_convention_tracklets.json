@@ -1,0 +1,111 @@
+{
+ "empirical_tag": "measurement (NSC DR2 orphans of the cached COSMOS pilot, 150-151, +2..+3 deg; no catalogue of known objects used: straight-line intra-night tracklets of fast movers)",
+ "model": "t_eff = mjd + f * exptime; f = 0.5 -> mjd is exposure start (centroid at mid-exposure); f = 0 -> mjd is mid",
+ "n_tracklets": 2553,
+ "n_tracklets_mixed_exptime": 1141,
+ "n_tracklets_clean": 607,
+ "tracklet_rate_arcsec_hr_quantiles": [
+  22.07491455461168,
+  40.92518733581745,
+  187.41308019444233
+ ],
+ "exptime_values_in_tracklets": [
+  10.0,
+  20.0,
+  25.0,
+  30.0,
+  40.0,
+  45.0,
+  45.6998,
+  55.0,
+  60.0,
+  70.0,
+  80.0,
+  85.0,
+  86.0,
+  90.0,
+  100.0,
+  110.0,
+  120.0,
+  130.0,
+  135.0,
+  145.0,
+  160.0,
+  174.0,
+  180.0,
+  200.0,
+  250.0,
+  280.0,
+  285.0,
+  300.0,
+  330.0,
+  500.0,
+  600.0,
+  999.9997,
+  1000.0,
+  1060.0,
+  1200.0
+ ],
+ "fit_all": {
+  "f_best": 0.105,
+  "f_1sigma": [
+   0.08,
+   0.125
+  ],
+  "chi2_min": 40748427.42283584,
+  "dof": 14891,
+  "chi2_dof": 2736.44667402027,
+  "chi2_at_f0": 40798670.04797199,
+  "chi2_at_f0.5": 41480003.03845639,
+  "n_tracklets": 2553,
+  "n_detections": 12552
+ },
+ "fit_mixed_exptime": {
+  "f_best": 0.105,
+  "f_1sigma": [
+   0.08,
+   0.13
+  ],
+  "chi2_min": 22626679.26470782,
+  "dof": 6213,
+  "chi2_dof": 3641.828305924323,
+  "chi2_at_f0": 22676921.88984391,
+  "chi2_at_f0.5": 23358254.880328324,
+  "n_tracklets": 1141,
+  "n_detections": 5389
+ },
+ "fit_clean": {
+  "f_best": 0.47,
+  "f_1sigma": [
+   0.465,
+   0.475
+  ],
+  "chi2_min": 3319.2494779301423,
+  "dof": 4497,
+  "chi2_dof": 0.7381030638047904,
+  "chi2_at_f0": 10638.689079460079,
+  "chi2_at_f0.5": 3347.2197864363807,
+  "n_tracklets": 607,
+  "n_detections": 3463
+ },
+ "fit_clean_halves_f_best": [
+  0.495,
+  0.44
+ ],
+ "fit_clean_with_exposure_ge_300s": {
+  "f_best": 0.445,
+  "f_1sigma": [
+   0.435,
+   0.45
+  ],
+  "chi2_min": 1234.6987022783478,
+  "dof": 813,
+  "chi2_dof": 1.5186945907482754,
+  "chi2_at_f0": 3873.1949792221117,
+  "chi2_at_f0.5": 1275.3502185531283,
+  "n_tracklets": 114,
+  "n_detections": 635
+ },
+ "clean_rule": "mixed-exposure-time tracklets whose better fit of f = 0 or f = 0.5 has chi2/dof < 10",
+ "seconds": 157.6
+}
