@@ -774,9 +774,13 @@ class ShiftStackDetector:
         say(f"trials {len(grid)} ({grid.n_gamma} distances)")
 
         n, H, W = sub.data.shape
-        xs, ys = model.xy(model.cx, model.cy, grid.a_e, grid.a_n, grid.gamma)  # (K, n)
-        sx = np.rint(xs - model.cx).astype(np.int64)
-        sy = np.rint(ys - model.cy).astype(np.int64)
+        sx = np.empty((len(grid), n), np.int32)
+        sy = np.empty((len(grid), n), np.int32)
+        for s in range(0, len(grid), 200_000):
+            sl = slice(s, s + 200_000)
+            xs, ys = model.xy(model.cx, model.cy, grid.a_e[sl], grid.a_n[sl], grid.gamma[sl])  # (k, n)
+            sx[sl], sy[sl] = np.rint(xs - model.cx), np.rint(ys - model.cy)
+        del xs, ys
         max_disp = int(max(np.abs(sx).max(), np.abs(sy).max()))
         M = int(min(np.ceil(self.margin_frac * max_disp), self.max_margin_pix))
         phi_med = np.array([float(torch.median(pp[i, 1][pp[i, 1] > 0])) if (pp[i, 1] > 0).any() else 0.0
