@@ -291,46 +291,78 @@ NIGHT_SELECT = (
 )
 
 
-def night_meas_sql(ra: float, dec: float, radius_deg: float, mjd_lo: float, mjd_hi: float) -> str:
+def night_meas_sql(ra: float, dec: float, radius_deg: float, mjd_lo, mjd_hi) -> str:
     """All measurements (no quality or orphan cuts) of catalogue objects whose mean position lies
-    in a cone, restricted to one night. A moving-object measurement absorbed into a static object
-    is caught because that object's mean position sits within ~1 arcsec of the measurement."""
+    in a cone, restricted to one or more time intervals (scalars or sequences). A moving-object
+    measurement absorbed into a static object is caught because that object's mean position sits
+    within ~1 arcsec of the measurement."""
+    lo, hi = np.atleast_1d(mjd_lo), np.atleast_1d(mjd_hi)
+    tcut = " OR ".join(f"(m.mjd > {a:.6f} AND m.mjd < {b:.6f})" for a, b in zip(lo, hi))
+    if len(lo) == 1:
+        tcut = f"m.mjd > {lo[0]:.6f} AND m.mjd < {hi[0]:.6f}"
+    else:
+        tcut = f"({tcut})"
     return (f"SELECT {NIGHT_SELECT} FROM nsc_dr2.object AS o "
             "JOIN nsc_dr2.meas AS m ON m.objectid = o.id "
             "JOIN nsc_dr2.exposure AS e ON e.exposure = m.exposure "
             f"WHERE q3c_radial_query(o.ra, o.dec, {ra:.7f}, {dec:.7f}, {radius_deg:.6f}) "
-            f"AND m.mjd > {mjd_lo:.6f} AND m.mjd < {mjd_hi:.6f}")
+            f"AND {tcut}")
 
 
-def night_queries(cov: Mapping[str, np.ndarray], mask: np.ndarray, pad_arcsec: float = 90.0) -> list[dict]:
-    """One cone per (instrument, night) over the exposures in ``mask``."""
-    out = []
+def night_queries(cov: Mapping[str, np.ndarray], mask: np.ndarray, pad_arcsec: float = 90.0,
+                  group_deg: float = 0.0) -> list[dict]:
+    """Cones over the exposures in ``mask``: one per (instrument, night), or with ``group_deg`` > 0
+    consecutive nights of one instrument are merged while their places stay within ``group_deg`` of
+    the group's first place (fewer, larger queries; the time cut stays one interval per night)."""
     inst = np.asarray(cov["instrument"]).astype(str)
     night = np.asarray(cov["night"]).astype(np.int64)
+    per_night = []
     for key in sorted(set(zip(inst[mask].tolist(), night[mask].tolist()))):
         m = mask & (inst == key[0]) & (night == key[1])
+        t = np.asarray(cov["mjd_start"])[m]
+        per_night.append({"instrument": key[0], "night": int(key[1]), "m": m, "mjd_lo": float(t.min() - 0.02),
+                          "mjd_hi": float(t.max() + np.asarray(cov["exptime"])[m].max() / 86400 + 0.02)})
+    groups: list[list[dict]] = []
+    for q in per_night:
+        g = groups[-1] if groups else None
+        if g and group_deg > 0 and g[0]["instrument"] == q["instrument"]:
+            ra0, dec0 = cov["pred_ra"][g[0]["m"]][0], cov["pred_dec"][g[0]["m"]][0]
+            if controls.angsep_deg(cov["pred_ra"][q["m"]], cov["pred_dec"][q["m"]], ra0, dec0).max() <= group_deg:
+                g.append(q)
+                continue
+        groups.append([q])
+    out = []
+    for g in groups:
+        m = np.any([q["m"] for q in g], axis=0)
         u = _unit(cov["pred_ra"][m], cov["pred_dec"][m]).mean(axis=0)
         ra, dec = _radec(u[None, :])
         sep = controls.angsep_deg(cov["pred_ra"][m], cov["pred_dec"][m], ra[0], dec[0]).max()
-        t = np.asarray(cov["mjd_start"])[m]
-        out.append({"instrument": key[0], "night": int(key[1]), "ra": float(ra[0]), "dec": float(dec[0]),
-                    "radius_deg": float(sep + pad_arcsec * ARCSEC), "mjd_lo": float(t.min() - 0.02),
-                    "mjd_hi": float(t.max() + np.asarray(cov["exptime"])[m].max() / 86400 + 0.02)})
+        lo, hi = [q["mjd_lo"] for q in g], [q["mjd_hi"] for q in g]
+        out.append({"instrument": g[0]["instrument"], "night": g[0]["night"] if len(g) == 1 else [q["night"] for q in g],
+                    "ra": float(ra[0]), "dec": float(dec[0]), "radius_deg": float(sep + pad_arcsec * ARCSEC),
+                    "mjd_lo": lo[0] if len(g) == 1 else lo, "mjd_hi": hi[0] if len(g) == 1 else hi})
     return out
 
 
 def fetch_night_meas(queries: Sequence[Mapping], *, cache_dir: Path, workers: int = 2,
-                     retry_wait_s: float = 30.0) -> tuple[list[dict], list[dict]]:
+                     retry_wait_s: float = 30.0, verbose: bool = True) -> tuple[list[dict], list[dict]]:
     """Run the night cones (at most 2 in flight). Returns (results, errors); a failed query is
     listed in errors and never treated as an empty night."""
     def one(q):
         sql = night_meas_sql(q["ra"], q["dec"], q["radius_deg"], q["mjd_lo"], q["mjd_hi"])
         last = ""
+        t_q = time.perf_counter()
         for attempt in range(8):
             try:
-                return nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300)), None
+                cols = nsc.parse_csv(nsc.query_sql(sql, cache_dir=cache_dir, timeout=300))
+                if verbose:
+                    print(f"  query {len(cols.get('measid', ()))} rows, {attempt + 1} attempts, "
+                          f"{time.perf_counter() - t_q:.0f} s", flush=True)
+                return cols, None
             except Exception as exc:  # noqa: BLE001 - recorded as an error, never as empty
                 last = f"{type(exc).__name__}: {str(exc)[:300]}"
+                if verbose:
+                    print(f"  query failed after {time.perf_counter() - t_q:.0f} s: {last[:120]}", flush=True)
                 # the server reports its own connection-pool exhaustion as HTTP 400; that one is transient
                 if "too many clients" not in last or attempt == 7:
                     break
@@ -592,7 +624,7 @@ def _jsonable(o):
 
 
 def build_labels(designation: str, exp: ExposureTable, exp_index: Sequence[int], *, cache: Path,
-                 match_arcsec: float = 1.0, cand_arcsec: float = 20.0) -> dict:
+                 match_arcsec: float = 1.0, cand_arcsec: float = 20.0, group_deg: float = 0.0) -> dict:
     """Steps 1-3 for one control: Horizons coverage, every nearby NSC measurement, labels at both
     time conventions, per-exposure coverage on the detector, nights available."""
     inst_all = np.asarray(exp.extra["instrument"]).astype(str)
@@ -600,9 +632,9 @@ def build_labels(designation: str, exp: ExposureTable, exp_index: Sequence[int],
     grids = horizons_grids(designation, (HORIZONS_SITE[i] for i in inst_all[idx]), cache_dir=cache)
     cov = horizons_coverage(designation, exp, idx, grids=grids)
     qmask = cov["inside_fov"] & (cov["r_au"] >= 0)
-    queries = night_queries(cov, qmask)
+    queries = night_queries(cov, qmask, group_deg=group_deg)
     ok, err = fetch_night_meas(queries, cache_dir=cache / "sql")
-    failed_nights = {(e["instrument"], e["night"]) for e in err}
+    failed_nights = {(e["instrument"], int(n)) for e in err for n in np.atleast_1d(e["night"])}
     cols = concat_cols([o["cols"] for o in ok])
     out = {"designation": designation, "grids": grids, "cov": cov, "queries": queries, "query_errors": err,
            "cols": cols}
@@ -807,13 +839,13 @@ def _season_mask(t: np.ndarray, seasons: Sequence[Mapping]) -> np.ndarray:
 def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[int], *, cache: Path,
                     config=None, match_arcsec: float = 1.0, min_nights: int = 5,
                     seasons: Sequence[int] | None = None, margin_deg: float = 0.1, do_link: bool = True,
-                    do_known: bool = True) -> dict:
+                    do_known: bool = True, group_deg: float = 0.0) -> dict:
     """MEASUREMENT: steps 1-5 for one known object; truth labels are used only for scoring."""
     from .mining import CONTROL_CONFIG
     if config is None:
         config = dataclasses.replace(CONTROL_CONFIG, r_max_au=150.0)
     t_start = time.perf_counter()
-    st = build_labels(designation, exp, exp_index, cache=cache, match_arcsec=match_arcsec)
+    st = build_labels(designation, exp, exp_index, cache=cache, match_arcsec=match_arcsec, group_deg=group_deg)
     out: dict = {"designation": designation, "empirical_tag": "measurement", "match_arcsec": match_arcsec,
                  "config": dataclasses.asdict(config), "coverage": available_summary(st),
                  "night_query_errors": st["query_errors"]}
@@ -956,12 +988,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     p.add_argument("--seasons", type=int, nargs="*")
     p.add_argument("--labels-only", action="store_true")
     p.add_argument("--no-known", action="store_true")
+    p.add_argument("--group-deg", type=float, default=0.0)
     a = p.parse_args(argv)
     rows = {r["pdes"].strip(): r for r in json.loads(a.screen.read_text())["rows"]}
     exp = ExposureTable.load(a.exposures)
     row = rows[a.designation]
     res = run_nsc_control(a.designation, exp, row["exposure_index"], cache=a.cache, match_arcsec=a.match_arcsec,
-                          seasons=a.seasons, do_link=not a.labels_only, do_known=not a.no_known)
+                          seasons=a.seasons, do_link=not a.labels_only, do_known=not a.no_known,
+                          group_deg=a.group_deg)
     res["screen"] = {k: v for k, v in row.items() if k != "exposure_index"}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(res, indent=1), encoding="utf-8")

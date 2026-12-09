@@ -189,6 +189,19 @@ def test_night_meas_sql_has_no_quality_cuts():
         assert cut not in sql
 
 
+def test_night_queries_grouping_keeps_one_time_interval_per_night():
+    cov = {"instrument": np.array(["c4d"] * 4 + ["k4m"]), "night": np.array([1, 1, 5, 40, 41]),
+           "pred_ra": np.array([10.0, 10.001, 10.02, 11.0, 11.0]), "pred_dec": np.zeros(5),
+           "mjd_start": np.array([1.1, 1.2, 5.1, 40.1, 41.1]), "exptime": np.full(5, 90.0)}
+    mask = np.ones(5, bool)
+    assert len(C.night_queries(cov, mask)) == 4
+    g = C.night_queries(cov, mask, group_deg=0.05)
+    assert [q["night"] for q in g] == [[1, 5], 40, 41]
+    assert g[0]["radius_deg"] > 0.01 + 89 / 3600
+    sql = C.night_meas_sql(g[0]["ra"], g[0]["dec"], g[0]["radius_deg"], g[0]["mjd_lo"], g[0]["mjd_hi"])
+    assert sql.count("m.mjd >") == 2 and " OR " in sql
+
+
 def test_fetch_night_meas_keeps_errors_apart(monkeypatch, tmp_path):
     calls = []
 
