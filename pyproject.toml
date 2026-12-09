@@ -12,6 +12,10 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+pixels = [
+    "astropy>=6.0",
+    "torch>=2.4",
+]
 
 [build-system]
 requires = ["hatchling"]

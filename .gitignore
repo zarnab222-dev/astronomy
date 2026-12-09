@@ -15,3 +15,4 @@ Thumbs.db
 
 # agent worktrees
 .claude/
+.venv-pix/
