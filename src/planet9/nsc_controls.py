@@ -724,7 +724,9 @@ def harvest_field(st: Mapping, *, cache: Path, margin_deg: float = 0.1, seasons:
     season's path, each restricted to that season's time span. Returns the labelled field and the
     box list (one record per box)."""
     cov = st["cov"]
-    avail = st["covered"] & cov["deep"]
+    # seasons from every exposure that put the place on a detector, deep or not: the depth test uses
+    # an assumed colour, and a detection on a "shallow" night is still a detection the linker may use
+    avail = st["covered"]
     spans = seasons_from_times(cov["mjd_mid"][avail])
     nights_per = []
     for a, b in spans:
