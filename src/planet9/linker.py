@@ -625,9 +625,41 @@ class _Cand:
     n_nights: int
 
 
+_EXT_INNER_ITERATIONS = 4
+
+
+def _night_jacobian_planes(obs: Observations, gamma: float, rdot: float, obs_pos: np.ndarray,
+                            night_members: list, h: float, probe_arcsec: float = 1800.0) -> np.ndarray:
+    """Per night, dp/dgamma as a linear function of search-plane position:
+    J(x, y) = j0 + ja * x + jb * y, returned as (n_nights, 2, 3) for the x and y components.
+
+    The parallax Jacobian depends on where in the field a source sits (the observer's
+    perpendicular offset is taken about that line of sight), by ~3% per 2 deg. A seed's
+    prediction on another night must use J at its own predicted position, not the mean over
+    whatever else was detected that night. Evaluated exactly at three probe points."""
+    out = np.zeros((len(night_members), 2, 3))
+    d = probe_arcsec / ARCSEC_PER_RAD
+    b = obs.basis
+    u = b[0][None, :] + np.array([[0.0], [d], [0.0]]) * b[1][None, :] + np.array([[0.0], [0.0], [d]]) * b[2][None, :]
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    for n, m in enumerate(night_members):
+        if not len(m):
+            continue
+        o = np.repeat(obs_pos[m].mean(axis=0)[None, :], 3, axis=0)
+        t = float(obs.t_yr[m].mean())
+        r0 = 1.0 / gamma + rdot * t
+        s = r0 * u - o  # observed directions whose projection at this gamma lands on the probes
+        s /= np.linalg.norm(s, axis=1, keepdims=True)
+        x0, y0 = gnomonic(_project_to_sphere(s, o, np.full(3, r0)), b)
+        x1, y1 = gnomonic(_project_to_sphere(s, o, np.full(3, 1.0 / (gamma + h) + rdot * t)), b)
+        for c, j in enumerate(((x1 - x0) / h, (y1 - y0) / h)):
+            out[n, c] = (j[0], (j[1] - j[0]) / probe_arcsec, (j[2] - j[0]) / probe_arcsec)
+    return out
+
+
 def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.ndarray, jx: np.ndarray,
             jy: np.ndarray, trees: list, night_members: list, gamma: float, rdot_s: float, gamma_step: float,
-            config: LinkConfig) -> list[_Cand]:
+            config: LinkConfig, jplane: np.ndarray) -> list[_Cand]:
     """Batched seed extension. With gdot = -gamma^2 rdot_s + c (total d(1/r)/dt) the model is
 
         p_i = p0 + v tau_i (1 + (gdot/gamma) tau_i) + J_i (dg + c tau_i - gamma^2 rddot tau_i^2 / 2)
@@ -649,8 +681,6 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
     sig_dg = gamma_step
     g0 = -gamma * gamma * rdot_s
     tn = obs.night_t
-    jxn = np.array([jx[m].mean() if len(m) else 0.0 for m in night_members])
-    jyn = np.array([jy[m].mean() if len(m) else 0.0 for m in night_members])
     slack = np.array([(np.ptp(obs.t_yr[m]) if len(m) else 0.0) for m in night_members])
     c_prev = np.zeros(k_n)
     g2 = np.full(k_n, -0.5 * GM_BARY * gamma * gamma)  # rddot / 2 (AU/yr^2)
@@ -664,38 +694,54 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
         ii = np.where(mask, assign, 0)
         w = mask / obs.sigma[ii] ** 2
         tau = obs.t_yr[ii]
-        f = tau * (1 + ((g0 + c_prev) / gamma)[:, None] * tau)
         jxi, jyi = jx[ii], jy[ii]
-        kn_i = known(tau)
-        # design rows for x and y: columns (x0, y0, vx, vy, dg, c)
         z = np.zeros_like(tau)
         o = np.ones_like(tau)
-        ax = np.stack([o, z, f, z, jxi, jxi * tau], axis=-1)
-        ay = np.stack([z, o, z, f, jyi, jyi * tau], axis=-1)
-        a_mat = np.einsum("kn,kni,knj->kij", w, ax, ax) + np.einsum("kn,kni,knj->kij", w, ay, ay)
-        b_vec = (np.einsum("kn,kni,kn->ki", w, ax, x[ii] - jxi * kn_i)
-                 + np.einsum("kn,kni,kn->ki", w, ay, y[ii] - jyi * kn_i))
-        prior = np.array([1e-10, 1e-10, 1e-10, 1e-10, 1.0 / sig_dg ** 2, 1.0 / sig_c ** 2])
-        a_mat = a_mat + np.diag(prior)[None]
-        try:
-            cov = np.linalg.inv(a_mat)
-        except np.linalg.LinAlgError:
-            cov = np.linalg.pinv(a_mat)
-        params = np.einsum("kij,kj->ki", cov, b_vec)
-        c_prev = params[:, 5]
-        v_rad = np.hypot(params[:, 2], params[:, 3]) / ARCSEC_PER_RAD
-        g2 = 0.5 * (-GM_BARY * gamma * gamma + v_rad * v_rad / gamma)
+        prior = np.diag([1e-10, 1e-10, 1e-10, 1e-10, 1.0 / sig_dg ** 2, 1.0 / sig_c ** 2])[None]
+        # The model is linear only given (c, g2), which enter the tau^2 terms. Iterate the solve
+        # to a fixed point on the SAME assignment and leave (c_prev, g2) at the values the final
+        # solve used, so that predictions and residuals below are consistent with ``params``.
+        # Updating them after the solve shifts predictions by v tau^2 dc / gamma: several arcsec
+        # at r < 100 AU, which made seeds lose their own nights.
+        for inner in range(_EXT_INNER_ITERATIONS):
+            f = tau * (1 + ((g0 + c_prev) / gamma)[:, None] * tau)
+            kn_i = known(tau)
+            # design rows for x and y: columns (x0, y0, vx, vy, dg, c)
+            ax = np.stack([o, z, f, z, jxi, jxi * tau], axis=-1)
+            ay = np.stack([z, o, z, f, jyi, jyi * tau], axis=-1)
+            a_mat = np.einsum("kn,kni,knj->kij", w, ax, ax) + np.einsum("kn,kni,knj->kij", w, ay, ay) + prior
+            b_vec = (np.einsum("kn,kni,kn->ki", w, ax, x[ii] - jxi * kn_i)
+                     + np.einsum("kn,kni,kn->ki", w, ay, y[ii] - jyi * kn_i))
+            # Jacobi-scale before inverting: columns span 1 (position) to ~1e5 (parallax
+            # Jacobian, arcsec per 1/AU), so the raw normal matrix is badly conditioned.
+            dscale = 1.0 / np.sqrt(np.einsum("kii->ki", a_mat))
+            a_s = a_mat * dscale[:, :, None] * dscale[:, None, :]
+            try:
+                cov = np.linalg.inv(a_s)
+            except np.linalg.LinAlgError:
+                cov = np.linalg.pinv(a_s)
+            cov = cov * dscale[:, :, None] * dscale[:, None, :]
+            params = np.einsum("kij,kj->ki", cov, b_vec)
+            if inner == _EXT_INNER_ITERATIONS - 1:
+                break
+            c_prev = params[:, 5]
+            v_rad = np.hypot(params[:, 2], params[:, 3]) / ARCSEC_PER_RAD
+            g2 = 0.5 * (-GM_BARY * gamma * gamma + v_rad * v_rad / gamma)
         if it == config.ext_iterations:
             break
         # predict all nights
         fn = tn[None, :] * (1 + ((g0 + c_prev) / gamma)[:, None] * tn[None, :])
         dgt = params[:, 4:5] + params[:, 5:6] * tn[None, :] + known(tn[None, :])
-        px = params[:, 0:1] + params[:, 2:3] * fn + jxn[None, :] * dgt
-        py = params[:, 1:2] + params[:, 3:4] * fn + jyn[None, :] * dgt
+        pxa = params[:, 0:1] + params[:, 2:3] * fn
+        pya = params[:, 1:2] + params[:, 3:4] * fn
+        jxp = jplane[None, :, 0, 0] + jplane[None, :, 0, 1] * pxa + jplane[None, :, 0, 2] * pya
+        jyp = jplane[None, :, 1, 0] + jplane[None, :, 1, 1] * pxa + jplane[None, :, 1, 2] * pya
+        px = pxa + jxp * dgt
+        py = pya + jyp * dgt
         on = np.ones_like(fn)
         zn = np.zeros_like(fn)
-        gx = np.stack([on, zn, fn, zn, np.broadcast_to(jxn, fn.shape), np.broadcast_to(jxn * tn, fn.shape)], axis=-1)
-        gy = np.stack([zn, on, zn, fn, np.broadcast_to(jyn, fn.shape), np.broadcast_to(jyn * tn, fn.shape)], axis=-1)
+        gx = np.stack([on, zn, fn, zn, jxp, jxp * tn[None, :]], axis=-1)
+        gy = np.stack([zn, on, zn, fn, jyp, jyp * tn[None, :]], axis=-1)
         # trace of the 2-D prediction covariance: rotation invariant
         var = np.einsum("kni,kij,knj->kn", gx, cov, gx) + np.einsum("kni,kij,knj->kn", gy, cov, gy)
         sp = np.sqrt(np.maximum(var, 0))
@@ -822,8 +868,9 @@ def _search(obs: Observations, config: LinkConfig, obs_pos: np.ndarray, diag: di
                         seeds.append(o)
             n_seeds_tot += len(seeds)
             if seeds:
+                jplane = _night_jacobian_planes(obs, float(gamma), float(rdot), obs_pos, night_members, h)
                 cands.extend(_extend(obs, seeds, x, y, jx, jy, trees, night_members, gamma, float(rdot), gamma_step,
-                                     config))
+                                     config, jplane))
     diag.update({"n_steps": n_steps, "n_pairs": n_pairs_tot, "n_seeds": n_seeds_tot,
                  "n_giant_components": n_giant, "n_search_candidates": len(cands)})
     return cands
