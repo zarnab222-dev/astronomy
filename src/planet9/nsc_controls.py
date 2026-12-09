@@ -564,7 +564,7 @@ def time_convention_fit(along_start: np.ndarray, rate_arcsec_hr: np.ndarray, exp
 
 def intra_night_tracklets(ra, dec, mjd_start, exposure, night, exptime_s=None, *, v_min_arcsec_hr: float = 5.0,
                           v_max_arcsec_hr: float = 200.0, tol_arcsec: float = 1.5, min_exposures: int = 3,
-                          max_dt_days: float = 0.2) -> list[np.ndarray]:
+                          max_dt_days: float = 0.2, pair_span: int = 2) -> list[np.ndarray]:
     """Straight-line tracklets of fast movers inside single nights: a pair of detections in two
     exposures sets a rate, every other exposure of that night must hold a detection within
     ``tol_arcsec`` of the line to count. The tolerance grows by rate x (sum of the three exposure
@@ -585,15 +585,18 @@ def intra_night_tracklets(ra, dec, mjd_start, exposure, night, exptime_s=None, *
         groups = {e: np.flatnonzero(ex == e) for e in names}
         tmed = {e: float(np.median(t[rows][groups[e]])) for e in names}
         trees = {e: cKDTree(np.column_stack([x[g], y[g]])) for e, g in groups.items()}
+        claimed: set[int] = set()
         for ia, ea in enumerate(names):
-            for eb in names[ia + 1:]:
+            for eb in names[ia + 1:ia + 1 + pair_span]:
                 dt = (tmed[eb] - tmed[ea]) * 24.0
                 if dt <= 0 or dt > max_dt_days * 24:
                     continue
                 ga, gb = groups[ea], groups[eb]
                 sp = trees[ea].sparse_distance_matrix(trees[eb], v_max_arcsec_hr * dt, output_type="ndarray")
                 for i, j in zip(ga[sp["i"]], gb[sp["j"]]):
-                    vx = (x[j] - x[i]) / ((t[rows][j] - t[rows][i]) * 24)
+                    if i in claimed or j in claimed:
+                        continue
+                    vx =(x[j] - x[i]) / ((t[rows][j] - t[rows][i]) * 24)
                     vy = (y[j] - y[i]) / ((t[rows][j] - t[rows][i]) * 24)
                     if not v_min_arcsec_hr <= math.hypot(vx, vy) <= v_max_arcsec_hr:
                         continue
@@ -610,9 +613,10 @@ def intra_night_tracklets(ra, dec, mjd_start, exposure, night, exptime_s=None, *
                             mem.append(gc[k])
                     if len(mem) >= min_exposures:
                         key = tuple(sorted(rows[mem].tolist()))
-                        if key not in seen and not any(set(key) <= set(s) for s in seen):
+                        if key not in seen:
                             seen.add(key)
                             out.append(np.array(key))
+                            claimed.update(mem)
     # keep maximal sets only
     out.sort(key=len, reverse=True)
     final: list[np.ndarray] = []
