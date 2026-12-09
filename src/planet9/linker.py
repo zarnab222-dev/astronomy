@@ -631,6 +631,9 @@ class _Cand:
 
 
 _EXT_INNER_ITERATIONS = 4
+# other nights that must confirm a candidate from an elliptical gate (1 let 2 false 5-night links
+# into the blind Sedna control field)
+_ELLIPSE_MIN_CONFIRM = 2
 
 
 def _night_jacobian_planes(obs: Observations, gamma: float, rdot: float, obs_pos: np.ndarray,
@@ -671,7 +674,7 @@ def _confirm_elliptical_hits(hk: np.ndarray, hn: np.ndarray, hj: np.ndarray, ass
     gates: refit each seed with each candidate added (rank-2 update of the normal equations of
     ``_extend``'s last solve, same linearisation), predict the seed's other candidates, and
     attach (in ``assign``, in place) the candidate confirmed on the most other nights together
-    with its confirming candidates, one per night. Unconfirmed candidates are never attached."""
+    with its confirming candidates, one per night, if confirmed on >= _ELLIPSE_MIN_CONFIRM nights."""
     if len(hk) == 0:
         return
     order = np.lexsort((hn, hk))
@@ -731,7 +734,7 @@ def _confirm_elliptical_hits(hk: np.ndarray, hn: np.ndarray, hj: np.ndarray, ass
     n_conf = np.bincount(nights_conf[:, 0], minlength=len(hk))
     for s, sz in zip(starts, sizes):
         best = s + int(np.argmax(n_conf[s:s + sz]))
-        if n_conf[best] == 0:
+        if n_conf[best] < _ELLIPSE_MIN_CONFIRM:
             continue
         kr = hk[best]
         assign[kr, hn[best]] = hj[best]
