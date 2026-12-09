@@ -87,3 +87,11 @@ stacked, so it is a method benchmark, not a search for new objects.
   external (gemini neon) review and then their own explicit approval. "local gpu only" in the
   data section above is therefore withdrawn: all arms are developed and timed on cpu until a
   specific gpu request is approved. any gpu use will be listed here with its approval date.
+- 2026-12-09, before any cube was built or any arm scored: the 86 s exposures turn out to come
+  from three pointings (about 5 exposures each per night), and no sky position is covered by all
+  three. patches therefore sit in the overlap of two pointings and are covered by about two
+  thirds of a season's exposures: development (149.7734, +1.8295), up to 182 exposures on 20
+  nights; held out (149.8995, +1.8265), up to 108 exposures on 12 nights. the patches do not
+  overlap. only 86 s exposures are used, as registered. archive header zeropoints were found to
+  be off by +0.07 to +0.32 mag, so every frame's zeropoint is measured against gaia and
+  pan-starrs stars instead.
