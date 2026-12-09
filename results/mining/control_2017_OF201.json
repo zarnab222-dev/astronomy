@@ -12,7 +12,7 @@
    "truth_nights_raw": 0,
    "truth_nights_kept": 0,
    "n_links": 1,
-   "link_seconds": 720.3,
+   "link_seconds": 640.4,
    "score_recovered": false,
    "score_best_link": -1,
    "score_purity": 0.0,
@@ -20,6 +20,65 @@
    "score_n_true": 0,
    "score_n_true_nights": 0,
    "score_n_link_true_nights": 0,
+   "other_links": [
+    {
+     "n_nights": 5,
+     "n_detections": 5,
+     "time_span_days": 461.76039909999963,
+     "r_au": 95.99380827320438,
+     "r_err_au": 0.05188447291237188,
+     "rdot_au_yr": -0.3585899890354836,
+     "ra_deg": 24.87782301357466,
+     "dec_deg": 25.867929945300506,
+     "vx_arcsec_yr": 1022.6342340624797,
+     "vy_arcsec_yr": 1214.9326201858912,
+     "rms_arcsec": 0.8499155034673846,
+     "chi2": 375.72526912908046,
+     "dof": 5,
+     "mag_chi2_dof": 0.054480436216940986,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 56236.453900807406,
+       "ra_deg": 24.5348878,
+       "dec_deg": 25.78250978,
+       "band": "i",
+       "mag": 21.604309410887677
+      },
+      {
+       "mjd": 56698.214299907406,
+       "ra_deg": 24.55633255,
+       "dec_deg": 25.86399104,
+       "band": "y",
+       "mag": 20.260647298133094
+      },
+      {
+       "mjd": 56661.26154880741,
+       "ra_deg": 24.48581608,
+       "dec_deg": 25.91858065,
+       "band": "z",
+       "mag": 20.06671291026057
+      },
+      {
+       "mjd": 56602.310807607406,
+       "ra_deg": 24.84910806,
+       "dec_deg": 26.12182253,
+       "band": "g",
+       "mag": 21.71196960192619
+      },
+      {
+       "mjd": 56592.320254907405,
+       "ra_deg": 24.94590455,
+       "dec_deg": 26.15353844,
+       "band": "g",
+       "mag": 21.777964650122964
+      }
+     ]
+    }
+   ],
    "n_false_links": 1,
    "diagnostics": {
     "n_input": 61900,
@@ -30,7 +89,7 @@
     "n_nights": 45,
     "field_radius_deg": 2.389479964074491,
     "area_deg2": 2.8950000000000005,
-    "prepare_seconds": 0.23775510000996292,
+    "prepare_seconds": 0.22062670000013895,
     "n_windows": 9,
     "window_nonlinearity_au": 0.3046111803313485,
     "n_gamma": 305,
@@ -42,9 +101,9 @@
     "n_search_candidates": 4,
     "n_deduped_candidates": 3,
     "n_links": 1,
-    "search_seconds": 719.9710675000097,
-    "fit_seconds": 0.10488890000851825,
-    "total_seconds": 720.3153145000106
+    "search_seconds": 640.0523124999891,
+    "fit_seconds": 0.10698640000191517,
+    "total_seconds": 640.3814373999776
    }
   }
  ]
