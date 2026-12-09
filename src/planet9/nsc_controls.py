@@ -900,6 +900,12 @@ def run_nsc_control(designation: str, exp: ExposureTable, exp_index: Sequence[in
         out["selection_all_nights"] = selection_losses(st["cols"], st["lab"]["truth"], nights)
     n_av = out["coverage"]["nights_available"]
     out["eligible"] = bool(n_av >= min_nights)
+    if not out["eligible"] and st["query_errors"]:
+        # failed lookups are not empty nights: the threshold is undecided, not failed
+        out["eligible"] = None
+        out["status"] = "incomplete_query_errors"
+        out["seconds_total"] = round(time.perf_counter() - t_start, 1)
+        return _jsonable(out)
     if not out["eligible"] or not do_link:
         out["status"] = "below_threshold" if not out["eligible"] else "labels_only"
         out["seconds_total"] = round(time.perf_counter() - t_start, 1)
@@ -1013,6 +1019,7 @@ def summarize(results: Sequence[Mapping], sample: Mapping, *, r_band: tuple[floa
         table.append({
             "designation": r["designation"], "name": r.get("screen", {}).get("full_name", "").strip(),
             "stratum": stratum.get(r["designation"]), "status": r["status"], "eligible": r["eligible"],
+            "n_query_errors": len(r.get("night_query_errors", [])) + len(r.get("harvest_errors", [])),
             "r_helio_au": rmed if rmed is not None else cov["r_au_range"][0], "vmag_range": cov["vmag_range"],
             "nights_inside_fov_deep": cov["nights_inside_fov_deep"], "nights_available": cov["nights_available"],
             "nights_detected_any_cut": cov.get("nights_detected_any_cut"),
