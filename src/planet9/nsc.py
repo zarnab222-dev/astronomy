@@ -443,23 +443,44 @@ ORPHAN_SELECT = (
 )
 
 
-def orphan_sql(ra_lo: float, ra_hi: float, dec_lo: float, dec_hi: float, *, max_ndet: int = 3,
+def orphan_object_mask(ndet, deltamjd, flags, *, max_ndet: int | None = None, max_deltamjd: float = 0.3,
+                       max_flags: int = 0) -> np.ndarray:
+    """Offline mirror of the object-level cuts in ``orphan_sql`` (same defaults)."""
+    ok = (np.asarray(deltamjd, float) < max_deltamjd) & (np.asarray(flags, float) <= max_flags)
+    if max_ndet is not None:
+        ok &= np.asarray(ndet, float) <= max_ndet
+    return ok
+
+
+def _poly(ra_lo: float, ra_hi: float, dec_lo: float, dec_hi: float) -> str:
+    return f"q3c_poly_query(o.ra, o.dec, ARRAY[{ra_lo},{dec_lo}, {ra_hi},{dec_lo}, {ra_hi},{dec_hi}, {ra_lo},{dec_hi}])"
+
+
+def orphan_sql(ra_lo: float, ra_hi: float, dec_lo: float, dec_hi: float, *, max_ndet: int | None = None,
                max_deltamjd: float = 0.3, max_flags: int = 0, fwhm_ratio: tuple[float, float] = (0.75, 1.75),
                max_magerr: float = 0.25) -> str:
     """Native SQL for single-night orphans in an RA/Dec box (q3c polygon on ``object``).
+    ``ra_lo > ra_hi`` means the box wraps through RA = 0 (queried as two polygons).
 
-    Object cuts: ndet <= max_ndet, deltamjd < max_deltamjd days (all detections in one night),
-    OR-combined SExtractor flags <= max_flags. Measurement cuts: flags <= max_flags,
-    fwhm / exposure-median-fwhm inside ``fwhm_ratio`` (point-like; rejects cosmic-ray-like
-    sub-PSF detections), magerr_auto <= max_magerr.
+    Object cuts: deltamjd < max_deltamjd days (all detections in one night), OR-combined
+    SExtractor flags <= max_flags, and ndet <= max_ndet only if given. No ndet cut by default: a
+    body beyond ~150 AU moves < 0.5" during a night, so NSC merges all of its same-night
+    detections into one object, whose ndet is the number of exposures that night (> 3 on most
+    nights of well-covered fields). Measurement cuts: flags <= max_flags, fwhm /
+    exposure-median-fwhm inside ``fwhm_ratio`` (point-like; rejects cosmic-ray-like sub-PSF
+    detections), magerr_auto <= max_magerr.
     """
-    poly = f"ARRAY[{ra_lo},{dec_lo}, {ra_hi},{dec_lo}, {ra_hi},{dec_hi}, {ra_lo},{dec_hi}]"
+    if ra_lo > ra_hi:
+        where = f"({_poly(ra_lo, 360.0, dec_lo, dec_hi)} OR {_poly(0.0, ra_hi, dec_lo, dec_hi)})"
+    else:
+        where = _poly(ra_lo, ra_hi, dec_lo, dec_hi)
+    ndet_cut = f"AND o.ndet <= {int(max_ndet)} " if max_ndet is not None else ""
     return (
         f"SELECT {ORPHAN_SELECT} FROM nsc_dr2.object AS o "
         "JOIN nsc_dr2.meas AS m ON m.objectid = o.id "
         "JOIN nsc_dr2.exposure AS e ON e.exposure = m.exposure "
-        f"WHERE q3c_poly_query(o.ra, o.dec, {poly}) "
-        f"AND o.ndet <= {int(max_ndet)} AND o.deltamjd < {float(max_deltamjd)} "
+        f"WHERE {where} "
+        f"{ndet_cut}AND o.deltamjd < {float(max_deltamjd)} "
         f"AND o.flags <= {int(max_flags)} AND m.flags <= {int(max_flags)} "
         f"AND m.fwhm >= {float(fwhm_ratio[0])} * e.fwhm AND m.fwhm <= {float(fwhm_ratio[1])} * e.fwhm "
         f"AND m.magerr_auto <= {float(max_magerr)}"
@@ -503,6 +524,9 @@ def _empty_detections() -> DetectionTable:
 
 
 def _tiles(ra_lo, ra_hi, dec_lo, dec_hi, tile_deg) -> list[tuple[float, float, float, float]]:
+    """Sub-boxes of about ``tile_deg``; ``ra_lo > ra_hi`` wraps through RA = 0 and is split there."""
+    if ra_lo > ra_hi:
+        return _tiles(ra_lo, 360.0, dec_lo, dec_hi, tile_deg) + _tiles(0.0, ra_hi, dec_lo, dec_hi, tile_deg)
     nr = max(1, int(np.ceil((ra_hi - ra_lo) * np.cos(np.radians(0.5 * (dec_lo + dec_hi))) / tile_deg)))
     nd = max(1, int(np.ceil((dec_hi - dec_lo) / tile_deg)))
     re, de = np.linspace(ra_lo, ra_hi, nr + 1), np.linspace(dec_lo, dec_hi, nd + 1)
@@ -527,7 +551,9 @@ def harvest_orphans(ra_lo: float, ra_hi: float, dec_lo: float, dec_hi: float, *,
         return _empty_detections()
     det = DetectionTable.concat(tables)
     _, first = np.unique(det.det_id, return_index=True)
-    return det.select(np.sort(first))
+    det = det.select(np.sort(first))
+    obj_cuts = {k: cuts[k] for k in ("max_ndet", "max_deltamjd", "max_flags") if k in cuts}
+    return det.select(orphan_object_mask(det.extra["ndet"], det.extra["deltamjd"], det.extra["o_flags"], **obj_cuts))
 
 
 def orphan_density(det: DetectionTable, area_deg2: float) -> dict[str, object]:

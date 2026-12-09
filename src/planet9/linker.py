@@ -1371,17 +1371,43 @@ class SyntheticObject:
         return float(np.linalg.norm(self.x0))
 
 
+def _box_bounds(box) -> tuple[float, float, float, float]:
+    """(ra_min, ra_width, dec_min, dec_max) of an RA/Dec box with attributes ra_min, ra_max, dec_min,
+    dec_max (``ra_min > ra_max`` wraps through RA = 0, as ``ps1.Box``)."""
+    w = (box.ra_max - box.ra_min) % 360.0
+    if w == 0 and box.ra_max != box.ra_min:
+        w = 360.0
+    return float(box.ra_min), float(w), float(box.dec_min), float(box.dec_max)
+
+
+def _random_in_box(rng: np.random.Generator, n: int, box) -> tuple[np.ndarray, np.ndarray]:
+    """Uniform on the sphere inside an RA/Dec box."""
+    ra0, w, d0, d1 = _box_bounds(box)
+    ra = (ra0 + rng.uniform(0, w, n)) % 360.0
+    dec = np.degrees(np.arcsin(rng.uniform(math.sin(math.radians(d0)), math.sin(math.radians(d1)), n)))
+    return ra, dec
+
+
+def _in_box(box, ra: np.ndarray, dec: np.ndarray) -> np.ndarray:
+    ra0, w, d0, d1 = _box_bounds(box)
+    return (((np.asarray(ra) - ra0) % 360.0) <= w) & (np.asarray(dec) >= d0) & (np.asarray(dec) <= d1)
+
+
 def random_bound_objects(n: int, r_au: float | Sequence[float], mag_r: float | Sequence[float], *, ra_deg: float,
                          dec_deg: float, radius_deg: float, mjd_ref: float, seed: int = 0,
                          vt_frac_range: tuple[float, float] = (0.2, 1.2), rdot_frac: float = 0.5,
-                         id_offset: int = 0) -> list[SyntheticObject]:
-    """SIMULATION: bound orbits whose geocentric position at ``mjd_ref`` lies in a cap of ``radius_deg``.
-    Tangential speed U(vt_frac_range) * v_circ (capped at 0.95 v_esc), random direction; radial
-    speed U(-1, 1) * rdot_frac * remaining bound budget."""
+                         id_offset: int = 0, box=None) -> list[SyntheticObject]:
+    """SIMULATION: bound orbits whose geocentric position at ``mjd_ref`` lies in a cap of ``radius_deg``
+    (or, when ``box`` is given, uniformly in that RA/Dec box; ``ra_deg``/``dec_deg``/``radius_deg``
+    are then ignored). Tangential speed U(vt_frac_range) * v_circ (capped at 0.95 v_esc), random
+    direction; radial speed U(-1, 1) * rdot_frac * remaining bound budget."""
     rng = np.random.default_rng(seed)
     r_arr = np.broadcast_to(np.asarray(r_au, float), (n,))
     m_arr = np.broadcast_to(np.asarray(mag_r, float), (n,))
-    ra, dec = _random_in_cap(rng, n, ra_deg, dec_deg, radius_deg)
+    if box is None:
+        ra, dec = _random_in_cap(rng, n, ra_deg, dec_deg, radius_deg)
+    else:
+        ra, dec = _random_in_box(rng, n, box)
     x = _project_to_sphere(radec_to_vec(ra, dec), earth_barycentric_au(np.full(n, mjd_ref)), r_arr)
     tt_ref = float(utc_to_tt_mjd(mjd_ref))
     out = []
@@ -1405,18 +1431,38 @@ def _empty_like_injection(survey: str) -> DetectionTable:
                                                 "pos_err_arcsec": np.zeros(0)})
 
 
+def _coverage_lookup(exposures: ExposureTable, coverage):
+    """Sorted (exposure row, cell key) codes of a per-exposure occupied-cell map (``ps1.Coverage``:
+    attributes cell_deg, exposure_id, offsets, keys and a ``cell_keys(ra, dec, cell_deg)`` method).
+    Exposures absent from the map cover nothing."""
+    row = {e: i for i, e in enumerate(exposures.exposure_id)}
+    codes = []
+    for k, e in enumerate(np.asarray(coverage.exposure_id).astype(str)):
+        if e in row:
+            keys = np.asarray(coverage.keys[coverage.offsets[k]:coverage.offsets[k + 1]], np.int64)
+            codes.append(row[e] * (1 << 36) + keys)
+    return np.unique(np.concatenate(codes)) if codes else np.zeros(0, np.int64)
+
+
 def inject_synthetic_objects(exposures: ExposureTable, objects: Sequence[SyntheticObject],
                              model: InjectionModel = InjectionModel(), seed: int = 0,
-                             survey: str = "synthetic_injection") -> DetectionTable:
+                             survey: str = "synthetic_injection", coverage=None) -> DetectionTable:
     """SIMULATION: observe synthetic orbits at the given exposure epochs and footprints (two-body,
     light-time, topocentric). Rows carry ``extra['injected'] = True``, ``inj_id``, ``truth = 'INJ<id>'``
-    and the true per-detection ``pos_err_arcsec``."""
+    and the true per-detection ``pos_err_arcsec``.
+
+    Footprint: by default a disk of ``fov_radius_deg`` about each exposure centre (synthetic
+    surveys). Pass ``coverage`` (a per-exposure occupied-cell map such as the ``ps1.Coverage``
+    written by ``ps1.build_exposures``) to use the measured footprint instead; for PS1 the
+    bounding disk of a region-clipped footprint over-counts covering exposures."""
     rng = np.random.default_rng(seed)
     sites = _exposure_sites(exposures)
     obs_pos = observer_barycentric_au(exposures.mjd, sites)
     mjd_tt = utc_to_tt_mjd(exposures.mjd)
     centers = radec_to_vec(exposures.ra_deg, exposures.dec_deg)
     cosr = np.cos(np.radians(exposures.fov_radius_deg))
+    cov_codes = _coverage_lookup(exposures, coverage) if coverage is not None else None
+    rows = np.arange(len(exposures), dtype=np.int64)
     colors = dict(model.colors)
     col = np.array([colors.get(str(b), 0.0) for b in exposures.band])
     ml = np.where(np.isfinite(exposures.maglim), exposures.maglim, 22.0)
@@ -1424,7 +1470,13 @@ def inject_synthetic_objects(exposures: ExposureTable, objects: Sequence[Synthet
     for obj in objects:
         d = astrometric_directions(obj.x0, obj.v0, obj.mjd_tt_ref, mjd_tt, obs_pos)
         u = d / np.linalg.norm(d, axis=1, keepdims=True)
-        inside = np.einsum("ij,ij->i", u, centers) >= cosr
+        if cov_codes is None:
+            inside = np.einsum("ij,ij->i", u, centers) >= cosr
+        else:
+            ra_u, dec_u = vec_to_radec(u)
+            code = rows * (1 << 36) + coverage.cell_keys(ra_u, dec_u, coverage.cell_deg)
+            pos = np.minimum(np.searchsorted(cov_codes, code), max(len(cov_codes) - 1, 0))
+            inside = (cov_codes[pos] == code) if len(cov_codes) else np.zeros(len(code), bool)
         m = obj.mag_r + col
         p = model.p_max / (1 + np.exp((m - ml - model.m50_offset_mag) / model.rolloff_width_mag))
         det = inside & (rng.uniform(0, 1, len(m)) < p)
@@ -1480,13 +1532,22 @@ def merge_detection_tables(tables: Sequence[DetectionTable]) -> DetectionTable:
 def injection_recovery(background: DetectionTable, exposures: ExposureTable, *, r_values: Sequence[float],
                        mag_values: Sequence[float], n_per_cell: int = 5, config: LinkConfig = LinkConfig(),
                        model: InjectionModel = InjectionModel(), seed: int = 0,
-                       place_radius_deg: float | None = None, min_purity: float = 0.8) -> dict:
+                       place_radius_deg: float | None = None, min_purity: float = 0.8,
+                       box=None, coverage=None, inj_filter=None) -> dict:
     """SIMULATION: inject ``n_per_cell`` objects per (r, mag), run ``link`` once on background +
     injections, and report completeness. An object is recovered when one link holds >=
     config.min_nights of its nights and >= ``min_purity`` of that link's rows are that object.
 
-    ``detectable`` = objects with >= min_nights distinct nights actually detected (the ceiling any
-    linker could reach); ``completeness`` = recovered / injected; ``efficiency`` = recovered / detectable.
+    Placement: by default a cap of ``place_radius_deg`` about the mean exposure centre (synthetic
+    tests). For a real search pass the searched RA/Dec ``box``: objects start uniformly in it at
+    the median epoch, and injected detections outside it are dropped (the search never sees
+    them), so objects can drift out. ``coverage`` is forwarded to ``inject_synthetic_objects``.
+    ``inj_filter(injected_table) -> bool mask`` applies the survey's own source selection (e.g.
+    orphan selection against the full catalogue) to the injected rows before linking.
+
+    ``detectable`` = objects with >= min_nights distinct nights detected and selected (the ceiling
+    any linker could reach); ``completeness`` = recovered / injected; ``efficiency`` = recovered /
+    detectable.
     """
     c = vec_to_radec(radec_to_vec(exposures.ra_deg, exposures.dec_deg).mean(axis=0))
     rad = place_radius_deg if place_radius_deg is not None else 0.6 * float(np.median(exposures.fov_radius_deg))
@@ -1496,11 +1557,18 @@ def injection_recovery(background: DetectionTable, exposures: ExposureTable, *, 
     for i, r in enumerate(r_values):
         for j, m in enumerate(mag_values):
             new = random_bound_objects(n_per_cell, r, m, ra_deg=float(c[0]), dec_deg=float(c[1]), radius_deg=rad,
-                                       mjd_ref=mjd_ref, seed=seed * 1000003 + i * 1009 + j, id_offset=len(objs))
+                                       mjd_ref=mjd_ref, seed=seed * 1000003 + i * 1009 + j, id_offset=len(objs),
+                                       box=box)
             for o in new:
                 cell_of[o.inj_id] = (i, j)
             objs.extend(new)
-    inj = inject_synthetic_objects(exposures, objs, model, seed=seed + 7)
+    inj = inject_synthetic_objects(exposures, objs, model, seed=seed + 7, coverage=coverage)
+    n_inj_raw = len(inj)
+    if len(inj) and box is not None:
+        inj = inj.select(_in_box(box, inj.ra_deg, inj.dec_deg))
+    n_inj_in_box = len(inj)
+    if len(inj) and inj_filter is not None:
+        inj = inj.select(np.asarray(inj_filter(inj), bool))
     table = merge_detection_tables([background, inj]) if len(inj) else background
     diag: dict = {}
     links = link(table, config, diagnostics=diag)
@@ -1532,5 +1600,6 @@ def injection_recovery(background: DetectionTable, exposures: ExposureTable, *, 
         "detectable": detectable, "recovered": recovered, "completeness": recovered / np.maximum(injected, 1),
         "efficiency": np.where(detectable > 0, recovered / np.maximum(detectable, 1), np.nan),
         "r_fit": r_fit, "n_links": len(links), "n_links_without_injection": sum(1 for l in links if l.n_injected == 0),
+        "n_inj_rows": {"observed": n_inj_raw, "in_box": n_inj_in_box, "selected": len(inj)},
         "diagnostics": diag,
     }

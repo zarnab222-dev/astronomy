@@ -197,4 +197,4 @@ def test_live_anonymous_query_and_orphan_tile(tmp_path):
     assert cols["exptime"][0] == 330
     assert cols["mjd"][0] == pytest.approx(56246.0 + (46 * 60 + 31.932217) / 86400, abs=1e-7)
     det = nsc.harvest_orphans(150.0, 150.05, 2.0, 2.05, cache_dir=tmp_path)
-    assert len(det) > 0 and np.all(det.extra["ndet"] <= 3)
+    assert len(det) > 0 and np.all(det.extra["deltamjd"] < 0.3)

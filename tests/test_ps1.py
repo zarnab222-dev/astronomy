@@ -338,7 +338,7 @@ def test_select_orphans_synthetic():
                     56000.30, 56000.31, 56001.30, 56001.31, 56002.30])
     obj = np.array([1, 1, 2, 3, 4, 4, 5, 6, 6, 7, 7, 8], np.int64)
     t = _synthetic(n, ra=np.array(ra), dec=np.full(n, 10.0), mjd=mjd, objID=obj)
-    res = ps1.select_orphans(t)
+    res = ps1.select_orphans(t, min_sep_days=0, min_other_nights=1)  # legacy any-other-night rule
     assert res.stages["single_night_objid"].tolist() == [False, False, True, True, False, False, True] + [True] * 5
     assert res.stages["no_static_match"].tolist() == [False, False, True, True, False, False, False] + [True] * 5
     assert res.mask.tolist() == [False] * 7 + [True] * 5
@@ -348,14 +348,16 @@ def test_select_orphans_synthetic():
 
 def test_select_orphans_fixture_invariants(raw):
     t = ps1.to_detection_table(raw)
-    res = ps1.select_orphans(t)
-    s = res.stages
-    assert s["no_cross_night_match"].sum() <= s["no_static_match"].sum() <= s["single_night_objid"].sum() < len(t)
-    orph = res.mask
-    obj, night = t.extra["objID"], t.extra["night"]
-    for o in np.unique(obj[orph]):  # every orphan objID lives on one night and has no non-orphan rows
-        assert len(np.unique(night[obj == o])) == 1 and orph[obj == o].all()
-    assert 0.2 < orph.mean() < 0.6  # pilot: ~34% of detections are single-night
+    for kw, max_span in (({"min_sep_days": 0, "min_other_nights": 1}, 0), ({}, ps1.ORPHAN_MIN_SEP_DAYS - 1)):
+        res = ps1.select_orphans(t, **kw)
+        s = res.stages
+        assert s["no_cross_night_match"].sum() <= s["no_static_match"].sum() <= s["single_night_objid"].sum() < len(t)
+        orph = res.mask
+        obj, night = t.extra["objID"], t.extra["night"]
+        for o in np.unique(obj[orph]):  # every orphan objID spans < the static gap, no non-orphan rows
+            nights = night[obj == o]
+            assert nights.max() - nights.min() <= max_span and orph[obj == o].all()
+        assert 0.2 < orph.mean() < 0.6  # pilot: ~34% of detections are single-night
 
 
 # --------------------------------------------------------------------------- exposures
