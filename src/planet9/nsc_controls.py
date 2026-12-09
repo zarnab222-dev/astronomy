@@ -996,6 +996,50 @@ def time_convention_report(results: Sequence[Mapping], floor_arcsec: float = 0.0
     return out
 
 
+def summarize(results: Sequence[Mapping], sample: Mapping, *, r_band: tuple[float, float] = (45.0, 150.0)) -> dict:
+    """Control table, recovered fraction (exact binomial 95%) over eligible in-band controls, false
+    links per deg2 over the linked fields, pooled time-convention fit."""
+    from .mining import clopper_pearson
+    stratum = {s["pdes"]: k for k, v in sample["strata"].items() for s in v["selected"]}
+    table = []
+    for r in results:
+        b = r.get("blind", {})
+        bl = b.get("best_link", {})
+        cov = r["coverage"]
+        rmed = float(np.median(r["truth_detections"]["pred_r_au"])) if r.get("truth_detections") else None
+        table.append({
+            "designation": r["designation"], "name": r.get("screen", {}).get("full_name", "").strip(),
+            "stratum": stratum.get(r["designation"]), "status": r["status"], "eligible": r["eligible"],
+            "r_helio_au": rmed if rmed is not None else cov["r_au_range"][0], "vmag_range": cov["vmag_range"],
+            "nights_inside_fov_deep": cov["nights_inside_fov_deep"], "nights_available": cov["nights_available"],
+            "nights_detected_any_cut": cov.get("nights_detected_any_cut"),
+            "nights_after_orphan_selection": r.get("selection_harvested_seasons", {}).get("n_true_nights_orphan_selected"),
+            "nights_linked": r.get("nights_linked"), "recovered": r.get("recovered"),
+            "purity": b.get("score_purity"), "fitted_r_au": bl.get("r_au"), "true_r_au": b.get("true_r_au"),
+            "fitted_minus_true_r_au": r.get("fitted_minus_true_r_au"), "chi2_dof": bl.get("chi2_dof"),
+            "rms_arcsec": bl.get("rms_arcsec"), "mag_chi2_dof": bl.get("mag_chi2_dof"),
+            "n_false_links": b.get("n_false_links"), "field_area_deg2": r.get("field_area_deg2_union"),
+            "field_n_orphans": r.get("field_n_orphans"), "link_seconds": b.get("link_seconds"),
+            "known_check": (r.get("known_check") or {}).get("verdict"),
+            "known_check_names_object": (r.get("known_check") or {}).get("names_object"),
+            "selection_lost_first_cut": r.get("selection_harvested_seasons", {}).get("lost_first_cut")})
+    def in_band(t):
+        return t["r_helio_au"] is not None and r_band[0] <= t["r_helio_au"] < r_band[1]
+    elig = [t for t in table if t["eligible"] and t["status"] == "linked" and in_band(t)]
+    k, n = sum(bool(t["recovered"]) for t in elig), len(elig)
+    linked = [t for t in table if t["status"] == "linked"]
+    n_false = sum(t["n_false_links"] or 0 for t in linked)
+    area = sum(t["field_area_deg2"] or 0 for t in linked)
+    return {"empirical_tag": "measurement (real NSC DR2 rows, Horizons truth used only for scoring)",
+            "controls": table,
+            "recovered_fraction_in_band": {"band_au": list(r_band), "k": k, "n": n, "fraction": k / n if n else None,
+                                           "ci95_clopper_pearson": clopper_pearson(k, n).tolist(),
+                                           "designations": [t["designation"] for t in elig]},
+            "false_links": {"n": n_false, "area_deg2_summed_over_fields": area,
+                            "per_deg2": n_false / area if area else None},
+            "time_convention": time_convention_report(results)}
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     import argparse
     p = argparse.ArgumentParser(description="NSC DR2 known-object control")
