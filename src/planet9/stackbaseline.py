@@ -110,6 +110,24 @@ def _mesh_sky(img: torch.Tensor, w: torch.Tensor, cell: int) -> torch.Tensor:
     return F.interpolate(med[None, None], size=(H, W), mode="bilinear", align_corners=False)[0, 0]
 
 
+def _clipped_mean(x: torch.Tensor, w: torch.Tensor, ok: torch.Tensor, nsig: float = 3.0,
+                  ) -> tuple[torch.Tensor, torch.Tensor]:
+    """Inverse-variance mean over axis 0 after rejecting values more than ``nsig`` sigma (their
+    own sigma) from the median. Returns (mean, variance of the mean); nan where nothing is left.
+    With fewer than 3 inputs at a pixel the median is used for the clipping centre anyway."""
+    # interpolated median (torch's nanmedian returns the lower middle value, which biases the
+    # clipping centre low for even counts and hence the clipped mean low)
+    med = torch.nanquantile(torch.where(ok, x, torch.full_like(x, float("nan"))), 0.5, dim=0)
+    sig = torch.rsqrt(w.clamp(min=1e-30))
+    keep = ok & ((x - med).abs() <= nsig * sig)
+    wk = torch.where(keep, w, torch.zeros_like(w))
+    sw = wk.sum(0)
+    mean = torch.where(sw > 0, (wk * torch.where(keep, x, torch.zeros_like(x))).sum(0) / sw.clamp(min=1e-30),
+                       torch.full_like(sw, float("nan")))
+    var = torch.where(sw > 0, 1.0 / sw.clamp(min=1e-30), torch.full_like(sw, float("inf")))
+    return mean, var
+
+
 @dataclass
 class SubtractionReport:
     masked_frac_bright: float = 0.0
@@ -146,33 +164,42 @@ def subtract_static(cube: sb.Cube, *, device: str = "cpu", sky_cell: int = 64, b
     uniq = np.unique(nights)
     fwhm_pix = cube.fwhm_arcsec / cube.pixscale_arcsec
 
-    data = _t(cube.data, device)
-    var = _t(cube.var, device)
-    finite = torch.isfinite(var) & torch.isfinite(data) & (var > 0)
-    w = torch.where(finite, 1.0 / torch.where(finite, var, torch.ones_like(var)), torch.zeros_like(var))
-    data = torch.where(finite, data, torch.zeros_like(data))
+    # streamed night by night: only one night of frames is held as torch temporaries at a time
+    out = np.empty((n, H, W), np.float32)
+    out_var = np.empty((n, H, W), np.float32)
+    night_idx = [np.flatnonzero(nights == nt) for nt in uniq]
 
-    # per-frame mesh sky
-    for i in range(n):
-        data[i] -= _mesh_sky(data[i], w[i], min(sky_cell, H, W))
-        data[i] = torch.where(finite[i], data[i], torch.zeros_like(data[i]))
+    def load(idx):
+        d = torch.tensor(cube.data[idx], dtype=torch.float32, device=device)
+        v = torch.tensor(cube.var[idx], dtype=torch.float32, device=device)
+        ok = torch.isfinite(v) & torch.isfinite(d) & (v > 0)
+        v = torch.where(ok, v, torch.ones_like(v))
+        return torch.where(ok, d, torch.zeros_like(d)), v, ok
 
-    # per-night medians (nan where no frame of the night covers the pixel)
-    nan = torch.full((H, W), float("nan"), device=device)
+    # pass 1: per-frame mesh sky; per-night 3-sigma-clipped weighted means about the night median
+    # (clipping keeps cosmic rays and movers out, the mean keeps the noise efficiency near 1)
     night_med = torch.empty((len(uniq), H, W), device=device)
-    night_nfr = torch.empty((len(uniq), H, W), device=device)
+    night_var = torch.empty((len(uniq), H, W), device=device)
     night_fwhm = np.empty(len(uniq))
-    for k, nt in enumerate(uniq):
-        idx = np.flatnonzero(nights == nt)
-        x = torch.where(finite[idx], data[idx], nan)
-        night_med[k] = torch.nanmedian(x, dim=0).values
-        night_nfr[k] = finite[idx].sum(0).float()
+    var_samples = []
+    for k, idx in enumerate(night_idx):
+        d, v, ok = load(idx)
+        w = torch.where(ok, 1.0 / v, torch.zeros_like(v))
+        for j in range(len(idx)):
+            d[j] -= _mesh_sky(d[j], w[j], min(sky_cell, H, W))
+        d = torch.where(ok, d, torch.zeros_like(d))
+        out[idx] = d.cpu().numpy()
+        night_med[k], night_var[k] = _clipped_mean(d, w, ok)
         night_fwhm[k] = float(np.median(fwhm_pix[idx]))
-    sig_med = float(torch.sqrt(torch.median(var[finite]))) if finite.any() else 1.0
-    var_mean_pix = torch.where(finite, var, torch.zeros_like(var)).sum(0) / finite.sum(0).clamp(min=1)
+        if ok.any():
+            var_samples.append(torch.median(v[ok]).item())
+    sig_med = math.sqrt(float(np.median(var_samples))) if var_samples else 1.0
+    night_ok = torch.isfinite(night_med)
+    night_w = torch.where(night_ok, 1.0 / night_var.clamp(min=1e-30), torch.zeros_like(night_var))
+    night_med = torch.nan_to_num(night_med, nan=0.0)
 
     # all-night template, for the bright-source mask and the residual-variance term
-    tmpl_all = torch.nanmedian(night_med, dim=0).values
+    tmpl_all, _ = _clipped_mean(night_med, night_w, night_ok)
     tmpl_all = torch.nan_to_num(tmpl_all, nan=0.0)
     bright = tmpl_all > bright_nsigma * sig_med
     r0 = int(np.ceil(1.5 * np.median(fwhm_pix)))
@@ -180,10 +207,12 @@ def subtract_static(cube: sb.Cube, *, device: str = "cpu", sky_cell: int = 64, b
     very = tmpl_all > 20 * bright_nsigma * sig_med  # halos and bleed wings of the brightest stars
     mask_bright |= _dilate(very, 4 * r0)
 
-    out = torch.empty_like(data)
-    out_var = torch.empty_like(var)
+    # pass 2: leave-one-night-out template, difference, variance, cosmic rays, static S/N count
+    resid_var = (residual_eps * tmpl_all.clamp(min=0)) ** 2
+    stat_count = torch.zeros((H, W), device=device)
+    n_cosmic = 0
     eye = np.ones(len(uniq), bool)
-    for k, nt in enumerate(uniq):
+    for k, idx in enumerate(night_idx):
         others = eye.copy()
         others[k] = False
         if others.sum() == 0:
@@ -191,64 +220,71 @@ def subtract_static(cube: sb.Cube, *, device: str = "cpu", sky_cell: int = 64, b
             tvar = torch.zeros((H, W), device=device)
             t_fwhm = float(night_fwhm[k])
         else:
-            om = night_med[torch.as_tensor(others, device=device)]
-            tmpl = torch.nan_to_num(torch.nanmedian(om, dim=0).values, nan=0.0)
-            nfr = night_nfr[torch.as_tensor(others, device=device)].sum(0).clamp(min=1)
-            tvar = (math.pi / 2) ** 2 * var_mean_pix / nfr  # median of medians efficiency
+            sel = torch.as_tensor(others, device=device)
+            tmpl, tvar = _clipped_mean(night_med[sel], night_w[sel], night_ok[sel])
+            tmpl = torch.nan_to_num(tmpl, nan=0.0)
+            tvar = torch.nan_to_num(tvar, nan=0.0, posinf=0.0)
             t_fwhm = float(np.median(night_fwhm[others]))
-        idx = np.flatnonzero(nights == nt)
-        for i in idx:
+        _, v, ok = load(idx)
+        d = torch.tensor(out[idx], device=device)
+        for j, i in enumerate(idx):
             ti, tv = tmpl, tvar
+            extra = resid_var
             if fwhm_pix[i] > t_fwhm * 1.02:
                 s = math.sqrt(max(fwhm_pix[i] ** 2 - t_fwhm ** 2, 1e-6)) / 2.3548
                 g = _t(_gauss_kernel(s), device)
                 ti = _fft_correlate(tmpl[None], g[None])[0]
                 tv = tvar * float((g ** 2).sum())
-            out[i] = data[i] - ti
-            out_var[i] = var[i] + tv + (residual_eps * tmpl_all.clamp(min=0)) ** 2
-
-    # cosmic rays: sharp single-frame positive outliers
-    z = out * torch.rsqrt(torch.where(finite, out_var, torch.ones_like(out_var)))
-    z = torch.where(finite, z, torch.zeros_like(z))
-    nb = F.avg_pool2d(F.pad(z[:, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[:, 0]
-    nb = (nb * 9 - z) / 8
-    cosmic = (z > cosmic_nsigma) & ((z - nb) > 0.5 * z)
-    mask_cosmic = _dilate(cosmic, 1)
-
-    # static residuals: per-night PSF-filtered S/N at fixed sky position
-    stat_count = torch.zeros((H, W), device=device)
-    for k, nt in enumerate(uniq):
-        idx = np.flatnonzero(nights == nt)
-        wi = torch.where(finite[idx] & ~mask_cosmic[idx], 1.0 / out_var[idx], torch.zeros_like(out_var[idx]))
+            elif fwhm_pix[i] < t_fwhm / 1.02:
+                # sharper than the template: the template cannot be matched by blurring, so the
+                # expected residual (same size as the blur that would match in the other
+                # direction) goes into the variance instead
+                s = math.sqrt(max(t_fwhm ** 2 - fwhm_pix[i] ** 2, 1e-6)) / 2.3548
+                g = _t(_gauss_kernel(s), device)
+                extra = resid_var + (_fft_correlate(tmpl_all[None].clamp(min=0), g[None])[0] - tmpl_all.clamp(min=0)) ** 2
+            d[j] -= ti
+            v[j] += tv + extra
+            # residual sky of the difference (corrects the noisy first-pass mesh) on large cells
+            d[j] -= _mesh_sky(d[j], torch.where(ok[j], 1.0 / v[j], torch.zeros_like(v[j])),
+                              min(4 * sky_cell, H, W))
+        # cosmic rays: sharp single-frame positive outliers
+        z = torch.where(ok, d * torch.rsqrt(v), torch.zeros_like(d))
+        nb = F.avg_pool2d(F.pad(z[:, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[:, 0]
+        nb = (nb * 9 - z) / 8
+        cosmic = _dilate((z > cosmic_nsigma) & ((z - nb) > 0.5 * z), 1)
+        n_cosmic += int(cosmic.sum())
+        ok &= ~cosmic
+        # static residuals: per-night PSF-filtered S/N at fixed sky position
+        wi = torch.where(ok, 1.0 / v, torch.zeros_like(v))
         kern = _t(_psf_kernel(night_fwhm[k]), device)[None]
-        num = _fft_correlate((out[idx] * wi).sum(0, keepdim=True), kern)[0]
+        num = _fft_correlate((d * wi).sum(0, keepdim=True), kern)[0]
         den = _fft_correlate(wi.sum(0, keepdim=True), kern ** 2)[0]
-        snr = num / torch.sqrt(den.clamp(min=1e-30))
-        stat_count += (snr.abs() > static_nsigma).float()
+        stat_count += ((num / torch.sqrt(den.clamp(min=1e-30))).abs() > static_nsigma).float()
+        out[idx] = torch.where(ok, d, torch.zeros_like(d)).cpu().numpy()
+        out_var[idx] = torch.where(ok, v, torch.full_like(v, float("inf"))).cpu().numpy()
     need = max(2, int(np.ceil(static_night_frac * len(uniq))))
     mask_static = _dilate(stat_count >= need, r0) if len(uniq) >= 3 else torch.zeros_like(mask_bright)
+    static_bad = (mask_bright | mask_static).cpu().numpy()
 
-    bad = (~finite) | mask_cosmic | mask_bright[None] | mask_static[None]
-    # per-frame variance rescale from the robust scatter of the normalised residuals
+    # pass 3: masks, then per-frame variance rescale from the robust scatter of normalised residuals
     for i in range(n):
-        good = ~bad[i]
+        out[i][static_bad] = 0.0
+        out_var[i][static_bad] = np.inf
+        good = np.isfinite(out_var[i])
         if good.sum() > 100:
-            zi = (out[i] * torch.rsqrt(out_var[i]))[good]
-            s = float(1.4826 * torch.median((zi - torch.median(zi)).abs()))
-            s = max(s, 0.5)
-            out_var[i] *= s * s
+            zi = out[i][good] / np.sqrt(out_var[i][good])
+            s = max(float(1.4826 * np.median(np.abs(zi - np.median(zi)))), 0.5)
+            out_var[i][good] *= s * s
             rep.var_rescale.append(s)
         else:
             rep.var_rescale.append(float("nan"))
-    out = torch.where(bad, torch.zeros_like(out), out)
-    out_var = torch.where(bad, torch.full_like(out_var, float("inf")), out_var)
 
     rep.masked_frac_bright = float(mask_bright.float().mean())
     rep.masked_frac_static_residual = float(mask_static.float().mean())
-    rep.masked_frac_cosmic = float(mask_cosmic.float().mean())
+    rep.masked_frac_cosmic = n_cosmic / float(n * H * W)
     rep.eps_residual = residual_eps
     rep.seconds = time.perf_counter() - t0
-    return sb.Cube(out.cpu().numpy(), out_var.cpu().numpy(), cube.mjd, cube.fwhm_arcsec, cube.exposure_id,
+    return sb.Cube(out, out_var, cube.mjd, cube.fwhm_arcsec, cube.exposure_id,
                    cube.ra0, cube.dec0, cube.pixscale_arcsec, cube.band, cube.site)
 
 
@@ -263,18 +299,20 @@ def matched_filter(cube: sb.Cube, *, device: str = "cpu", as_numpy: bool = True)
     is the optimal flux estimate and ``sum(psi) / sqrt(sum(phi))`` its signal-to-noise. Assumes the
     cube is already static-subtracted (``subtract_static``). Returns float32 arrays (n, ny, nx).
     """
-    psi, phi = _matched_filter_t(cube, device)
+    pp = _matched_filter_t(cube, device)
+    psi, phi = pp[:, 0], pp[:, 1]
     if as_numpy:
         return psi.cpu().numpy(), phi.cpu().numpy()
     return psi, phi
 
 
-def _matched_filter_t(cube: sb.Cube, device: str) -> tuple[torch.Tensor, torch.Tensor]:
+def _matched_filter_t(cube: sb.Cube, device: str) -> torch.Tensor:
+    """psi and phi as one (n, 2, H, W) tensor (the layout the stack engine slices)."""
     n, H, W = cube.data.shape
     fwhm_pix = cube.fwhm_arcsec / cube.pixscale_arcsec
     half = int(np.ceil(4 * fwhm_pix.max())) + 1
-    psi = torch.empty((n, H, W), dtype=torch.float32, device=device)
-    phi = torch.empty((n, H, W), dtype=torch.float32, device=device)
+    pp = torch.empty((n, 2, H, W), dtype=torch.float32, device=device)
+    psi, phi = pp[:, 0], pp[:, 1]
     chunk = max(1, int(2e8 // (4 * (H + 2 * half) * (W + 2 * half) * 6)))
     for s in range(0, n, chunk):
         sl = slice(s, min(n, s + chunk))
@@ -286,7 +324,65 @@ def _matched_filter_t(cube: sb.Cube, device: str) -> tuple[torch.Tensor, torch.T
         ker = torch.stack([_t(_psf_kernel(f, half), device) for f in fwhm_pix[sl]])
         psi[sl] = _fft_correlate(d * wgt, ker)
         phi[sl] = _fft_correlate(wgt, ker * ker).clamp(min=0)
-    return psi, phi
+    return pp
+
+
+def track_photometry(psi: np.ndarray, phi: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-frame matched-filter numerator and weight at sub-pixel positions (bilinear), one
+    position per frame; zero where the position is off the patch. Flux = sum(psi) / sum(phi)."""
+    pp = torch.stack([torch.as_tensor(psi), torch.as_tensor(phi)], 1).float()
+    n, _, H, W = pp.shape
+    flat = pp.permute(1, 0, 2, 3).reshape(2, -1)
+    a, b = _sample(flat, H, W, torch.as_tensor(np.asarray(x, float), dtype=torch.float32)[None],
+                   torch.as_tensor(np.asarray(y, float), dtype=torch.float32)[None])
+    return a[0].numpy().astype(float), b[0].numpy().astype(float)
+
+
+def self_subtraction_loss(cube: sb.Cube, r_au: float, *, n_objects: int = 8, snr_per_frame: float = 1.0,
+                          seed: int = 0, device: str = "cpu") -> dict:
+    """SIMULATION: fraction of a mover's flux removed by ``subtract_static`` (the template
+    contains the mover's other-night light where its positions overlap).
+
+    Objects at ``r_au`` (bound orbits from ``random_bound_objects``) are injected with
+    ``inject_into_cube`` at a per-frame S/N of ``snr_per_frame`` (faint regime, where clipping does
+    not protect them). The loss is measured noise-free as 1 - [F(sub(cube + obj)) - F(sub(cube))] /
+    F_true along the true track, F being the matched-filter flux over on-patch frames.
+    """
+    from .linker import random_bound_objects
+    fwhm_pix = float(np.median(cube.fwhm_arcsec)) / cube.pixscale_arcsec
+    sig = math.sqrt(float(np.median(cube.var[np.isfinite(cube.var)])))
+    P = _psf_kernel(fwhm_pix)
+    flux = snr_per_frame * sig / math.sqrt(float((P ** 2).sum()))
+    mag = sb.ZP_REF - 2.5 * math.log10(flux)
+    mid = 0.5 * (cube.mjd[0] + cube.mjd[-1])
+    ny, nx = cube.shape
+    rad = 0.25 * min(nx, ny) * cube.pixscale_arcsec / 3600
+    base_psi, base_phi = matched_filter(subtract_static(cube, device=device), device=device)
+    ratios = []
+    for k in range(n_objects):
+        obj = random_bound_objects(1, r_au, mag, ra_deg=cube.ra0, dec_deg=cube.dec0, radius_deg=rad,
+                                   mjd_ref=mid, seed=seed * 1000 + k)
+        inj, truth = sb.inject_into_cube(cube, obj)
+        psi, phi = matched_filter(subtract_static(inj, device=device), device=device)
+        x, y = cube.sky_to_pix(*sb.ephemeris(obj[0], cube.mjd, cube.site))
+        on = (x > 1) & (x < nx - 2) & (y > 1) & (y < ny - 2)
+        if on.sum() < 3:
+            continue
+        a1, w1 = track_photometry(psi, phi, x, y)
+        a0, _ = track_photometry(base_psi, base_phi, x, y)
+        # true flux through the same filter on the same frames: the unsubtracted injection
+        # (zero-noise copy) measured with the same weights
+        clean = sb.Cube(inj.data - cube.data, cube.var, cube.mjd, cube.fwhm_arcsec, cube.exposure_id,
+                        cube.ra0, cube.dec0, cube.pixscale_arcsec, cube.band, cube.site)
+        cpsi, cphi = matched_filter(clean, device=device)
+        at, wt = track_photometry(cpsi, cphi, x, y)
+        m = on & (w1 > 0)
+        ratios.append(float(((a1[m] - a0[m]).sum() / w1[m].sum()) / (at[m].sum() / wt[m].sum())))
+    ratios = np.asarray(ratios)
+    loss = 1.0 - ratios
+    return {"r_au": r_au, "mag": mag, "n": int(len(ratios)), "median": float(np.median(loss)) if len(loss) else np.nan,
+            "mean": float(np.mean(loss)) if len(loss) else np.nan, "max": float(np.max(loss)) if len(loss) else np.nan,
+            "losses": loss.tolist()}
 
 
 # --------------------------------------------------------------------------------------------
@@ -427,73 +523,103 @@ def _add_shifted(dst: torch.Tensor, src: torch.Tensor, oy: int, ox: int) -> None
 
 
 class _NightCache:
-    """Memoised per-night partial sums keyed by the night's within-night integer shift pattern."""
+    """Memoised per-night partial sums, one per distinct within-night integer shift pattern, stored
+    as ``stride**2`` contiguous phase planes so any integer placement on the strided canvas is a
+    plain slice-add."""
 
-    def __init__(self, pp: torch.Tensor, night_frames: list[np.ndarray], max_bytes: float):
-        self.pp, self.night_frames, self.max_bytes = pp, night_frames, max_bytes
+    def __init__(self, pp: torch.Tensor, night_frames: list[np.ndarray], patterns: list[np.ndarray],
+                 stride: int, max_bytes: float):
+        self.pp, self.night_frames, self.patterns = pp, night_frames, patterns
+        self.stride, self.max_bytes = stride, max_bytes
         self.store: OrderedDict = OrderedDict()
         self.bytes = 0
         self.hits = self.misses = 0
 
-    def get(self, j: int, rel: np.ndarray) -> tuple[torch.Tensor, int]:
-        key = (j, rel.tobytes())
+    def get(self, j: int, pid: int) -> tuple[list, int]:
+        key = (j, pid)
         if key in self.store:
             self.store.move_to_end(key)
             self.hits += 1
             return self.store[key]
         self.misses += 1
         idx = self.night_frames[j]
-        if len(idx) == 1 or not rel.any():
-            img = self.pp[idx].sum(0) if len(idx) > 1 else self.pp[idx[0]]
-            val = (img, 0)
+        rel = self.patterns[j][pid]  # (n_j, 2) as (dy, dx)
+        R = int(np.abs(rel).max()) if len(rel) else 0
+        H, W = self.pp.shape[-2:]
+        if R == 0:
+            img = self.pp[idx].sum(0)
         else:
-            R = int(np.abs(rel).max())
-            H, W = self.pp.shape[-2:]
             img = torch.zeros((2, H + 2 * R, W + 2 * R), dtype=self.pp.dtype, device=self.pp.device)
             for t, (ry, rx) in zip(idx, rel):
                 _add_shifted(img, self.pp[t], R - int(ry), R - int(rx))
-            val = (img, R)
-        nb = val[0].numel() * 4
-        if nb <= self.max_bytes:
-            self.store[key] = val
-            self.bytes += nb
-            while self.bytes > self.max_bytes and self.store:
-                _, (old, _) = self.store.popitem(last=False)
-                self.bytes -= old.numel() * 4
+        s = self.stride
+        phases = [[img[:, py::s, px::s].contiguous() for px in range(s)] for py in range(s)] if s > 1 else [[img]]
+        val = (phases, R)
+        nb = img.numel() * 4
+        self.store[key] = val
+        self.bytes += nb
+        while self.bytes > self.max_bytes and len(self.store) > 1:
+            _, (old, _) = self.store.popitem(last=False)
+            self.bytes -= sum(p.numel() for row in old for p in row) * 4
         return val
 
 
+def _night_patterns(sx: np.ndarray, sy: np.ndarray, night_frames: list[np.ndarray], ref: list[int]):
+    """Per night: the distinct within-night relative shift patterns and each trial's pattern id."""
+    pats, ids = [], []
+    for nf, r in zip(night_frames, ref):
+        rel = np.stack([sy[:, nf] - sy[:, [r]], sx[:, nf] - sx[:, [r]]], axis=2)  # (K, n_j, 2)
+        u, inv = np.unique(rel.reshape(len(rel), -1), axis=0, return_inverse=True)
+        pats.append(u.reshape(len(u), len(nf), 2))
+        ids.append(inv.ravel())
+    return pats, np.stack(ids, 1)  # ids (K, n_nights)
+
+
 def _stack_search(pp: torch.Tensor, nights: np.ndarray, sx: np.ndarray, sy: np.ndarray, margin: int,
-                  min_phi: float, cache_bytes: float, progress=None) -> tuple[torch.Tensor, torch.Tensor, dict]:
+                  min_phi: float, cache_bytes: float, stride: int = 1,
+                  progress=None) -> tuple[torch.Tensor, torch.Tensor, dict]:
     """Max over trials of the stack S/N at every reference position.
 
     ``pp`` is (n, 2, H, W) holding psi and phi; ``sx, sy`` (K, n) integer shifts (frame position
-    minus reference position). Returns best S/N and best-trial maps of shape (H + 2M, W + 2M).
+    minus reference position, full pixels). Reference positions are X = stride * j - M for canvas
+    column j (same for rows); shifts stay exact integers at any stride. Returns best S/N and
+    best-trial maps on that canvas.
     """
     n, _, H, W = pp.shape
-    M = margin
+    s, M = stride, margin
     uniq = np.unique(nights)
     night_frames = [np.flatnonzero(nights == u) for u in uniq]
+    order = np.argsort(sx.mean(1) * 1e-3 + sy.mean(1))  # neighbouring trials share patterns
+    sx, sy = sx[order], sy[order]
     ref = [nf[len(nf) // 2] for nf in night_frames]
-    cache = _NightCache(pp, night_frames, cache_bytes)
-    best = torch.full((H + 2 * M, W + 2 * M), -np.inf, device=pp.device)
-    best_k = torch.full((H + 2 * M, W + 2 * M), -1, dtype=torch.int32, device=pp.device)
-    canvas = torch.zeros((2, H + 2 * M, W + 2 * M), device=pp.device)
-    for k in range(sx.shape[0]):
+    pats, pid = _night_patterns(sx, sy, night_frames, ref)
+    cache = _NightCache(pp, night_frames, pats, s, cache_bytes)
+    Hc, Wc = -(-(H + 2 * M) // s), -(-(W + 2 * M) // s)
+    best = torch.full((Hc, Wc), -np.inf, device=pp.device)
+    best_k = torch.full((Hc, Wc), -1, dtype=torch.int64, device=pp.device)
+    canvas = torch.zeros((2, Hc, Wc), device=pp.device)
+    snr = torch.empty((Hc, Wc), device=pp.device)
+    for kk in range(sx.shape[0]):
         canvas.zero_()
-        for j, nf in enumerate(night_frames):
+        for j in range(len(night_frames)):
+            phases, R = cache.get(j, int(pid[kk, j]))
             r = ref[j]
-            rel = np.stack([sy[k, nf] - sy[k, r], sx[k, nf] - sx[k, r]], axis=1)
-            img, R = cache.get(j, rel)
-            _add_shifted(canvas, img, M - int(sy[k, r]) - R, M - int(sx[k, r]) - R)
-        snr = canvas[0] * torch.rsqrt(canvas[1].clamp(min=min_phi))
-        snr = torch.where(canvas[1] >= min_phi, snr, torch.full_like(snr, -np.inf))
+            # night image pixel q (offset R) holds frame-r position q - R; it belongs at reference
+            # X = q - R - shift_r, i.e. canvas index (q - R - shift_r + M) / s
+            oy, ox = M - int(sy[kk, r]) - R, M - int(sx[kk, r]) - R
+            py, px = (-oy) % s, (-ox) % s
+            _add_shifted(canvas, phases[py][px], (oy + py) // s, (ox + px) // s)
+        cov = canvas[1]
+        torch.rsqrt(cov.clamp(min=min_phi), out=snr)
+        snr.mul_(canvas[0])
+        snr.masked_fill_(cov < min_phi, -np.inf)
         upd = snr > best
-        best = torch.where(upd, snr, best)
-        best_k = torch.where(upd, torch.full_like(best_k, k), best_k)
-        if progress is not None and (k + 1) % 2000 == 0:
-            progress(k + 1)
-    return best, best_k, {"cache_hits": cache.hits, "cache_misses": cache.misses}
+        torch.maximum(best, snr, out=best)
+        best_k.masked_fill_(upd, int(order[kk]))
+        if progress is not None and (kk + 1) % 5000 == 0:
+            progress(kk + 1)
+    return best, best_k, {"cache_hits": cache.hits, "cache_misses": cache.misses,
+                          "n_patterns": int(sum(len(p) for p in pats))}
 
 
 # --------------------------------------------------------------------------------------------
@@ -607,6 +733,8 @@ class ShiftStackDetector:
     shape_max: float = 0.8             # stamp-shape cut on the stacked profile at 1 FWHM offset
     cache_bytes: float = 2e9
     max_trials: int | None = None      # refuse (ValueError) grids larger than this
+    stride: int = 2                    # reference-position step of the coarse stack (pixels)
+    min_nights: int | None = None      # nights with signal weight a candidate needs (None: 3, or 2 if < 6 nights)
     verbose: bool = False
     last_diagnostics: dict = field(default_factory=dict, repr=False)
 
@@ -629,9 +757,12 @@ class ShiftStackDetector:
         diag["seconds"]["subtract"] = time.perf_counter() - t0
 
         t0 = time.perf_counter()
-        psi, phi = _matched_filter_t(sub, self.device)
-        pp = torch.stack([psi, phi], 1)
-        del psi, phi
+        pp = _matched_filter_t(sub, self.device)
+        n, H, W = sub.data.shape
+        # keep only the metadata of the subtracted cube; psi/phi carry everything else
+        stub = np.broadcast_to(np.float32(0), (n, H, W))  # zero-stride: right shape, no memory
+        sub = sb.Cube(stub, stub, sub.mjd, sub.fwhm_arcsec, sub.exposure_id, sub.ra0, sub.dec0,
+                      sub.pixscale_arcsec, sub.band, sub.site)
         diag["seconds"]["matched_filter"] = time.perf_counter() - t0
 
         model, grid = self.grid(sub, spec)
@@ -654,14 +785,16 @@ class ShiftStackDetector:
         diag["margin_pix"], diag["max_displacement_pix"] = M, max_disp
 
         t0 = time.perf_counter()
-        best, best_k, cinfo = _stack_search(pp, sub.nights(), sx, sy, M, min_phi, self.cache_bytes,
+        st = self.stride
+        M += (-M) % st
+        best, best_k, cinfo = _stack_search(pp, sub.nights(), sx, sy, M, min_phi, self.cache_bytes, stride=st,
                                             progress=(lambda k: say(f"  trial {k}/{len(grid)}")))
         diag["seconds"]["stack"] = time.perf_counter() - t0
         diag.update(cinfo)
 
         # local maxima of the max-projected S/N
         fwhm_pix = float(np.median(sub.fwhm_arcsec)) / sub.pixscale_arcsec
-        r = max(1, int(round(self.nms_radius_fwhm * fwhm_pix)))
+        r = max(1, int(round(self.nms_radius_fwhm * fwhm_pix / st)))
         b = torch.nan_to_num(best, neginf=-1e9)
         pooled = F.max_pool2d(b[None, None], 2 * r + 1, stride=1, padding=r)[0, 0]
         peak_floor = self.floor - 1.0  # refinement can raise a peak by about a sigma
@@ -677,7 +810,7 @@ class ShiftStackDetector:
 
         # initial exact-model parameters reproducing each peak's stacked (integer) track
         t0 = time.perf_counter()
-        x_ref, y_ref = ix - M, iy - M
+        x_ref, y_ref = st * ix - M, st * iy - M
         p0 = np.empty((len(iy), 5))
         for c in range(len(iy)):
             k = ks[c]
@@ -686,7 +819,7 @@ class ShiftStackDetector:
             p0[c, :4] = model.fit_linear(px.astype(float), py.astype(float), grid.gamma[k])
             p0[c, 4] = grid.gamma[k]
         ev = _Evaluator(model, pp)
-        steps = np.array([0.5, 0.5, grid.d_a / 2, grid.d_a / 2, max(grid.d_gamma / 2, 1e-9)])
+        steps = np.array([0.5 * st, 0.5 * st, grid.d_a / 2, grid.d_a / 2, max(grid.d_gamma / 2, 1e-9)])
         p, snr_ref = _refine(ev, p0, steps, min_phi) if len(p0) else (p0, np.empty(0))
         diag["seconds"]["refine"] = time.perf_counter() - t0
 
@@ -698,7 +831,7 @@ class ShiftStackDetector:
 
     # ---- cuts, dedup, output -------------------------------------------------------------
     def _finalize(self, sub, model, ev, p, snr_ref, snr_stack, min_phi, fwhm_pix, diag):
-        cut = {"floor": 0, "night_chi2": 0, "shape": 0, "duplicate": 0}
+        cut = {"floor": 0, "min_nights": 0, "night_chi2": 0, "shape": 0, "duplicate": 0}
         if len(p) == 0:
             diag["cuts"] = cut
             return []
@@ -748,6 +881,11 @@ class ShiftStackDetector:
 
         keep = score > self.floor
         cut["floor"] = int((~keep).sum())
+        need = self.min_nights if self.min_nights is not None else (3 if len(uniq) >= 6 else 2)
+        need = min(need, len(uniq))
+        few = keep & (okn.sum(1) < need)
+        cut["min_nights"] = int(few.sum())
+        keep &= ~few
         bad_chi = keep & (p_n < self.night_chi2_p)
         cut["night_chi2"] = int(bad_chi.sum())
         keep &= ~bad_chi
@@ -755,18 +893,28 @@ class ShiftStackDetector:
         cut["shape"] = int(bad_shape.sum())
         keep &= ~bad_shape
 
-        # dedup on predicted tracks: drop a candidate whose track is within 1.5 FWHM (median over
-        # frames) of a higher-scoring kept one
+        # dedup: drop a candidate whose track, over the frames both candidates actually use, stays
+        # within 1.5 FWHM (median) of a higher-scoring kept one, when those shared frames carry at
+        # least half its weight (this also removes partial-track aliases of one object)
         idx = np.flatnonzero(keep)
         idx = idx[np.argsort(-score[idx])]
         x, y = model.xy(p[idx, 0], p[idx, 1], p[idx, 2], p[idx, 3], p[idx, 4])
+        u = use[idx]
+        wphi = np.where(u, phi[idx], 0.0)
+        anchor = np.array([np.flatnonzero(r)[len(np.flatnonzero(r)) // 2] if r.any() else 0 for r in u])
         kept: list[int] = []
         rad = 1.5 * fwhm_pix
         for a in range(len(idx)):
             dup = False
-            for b in kept:
-                if abs(p[idx[a], 0] - p[idx[b], 0]) < 50 * rad and abs(p[idx[a], 1] - p[idx[b], 1]) < 50 * rad:
-                    if np.median(np.hypot(x[a] - x[b], y[a] - y[b])) < rad:
+            if kept:
+                kb = np.asarray(kept)
+                f = anchor[a]
+                near = kb[np.hypot(x[kb, f] - x[a, f], y[kb, f] - y[a, f]) < 3 * rad]
+                for b in near:
+                    common = u[a] & u[b]
+                    if wphi[a, common].sum() < 0.5 * wphi[a].sum():
+                        continue
+                    if np.median(np.hypot(x[a, common] - x[b, common], y[a, common] - y[b, common])) < rad:
                         dup = True
                         break
             if dup:
