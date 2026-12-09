@@ -467,7 +467,8 @@ def _parse_ps1_csv(raw: bytes, columns: Sequence[str]) -> dict[str, np.ndarray]:
         if c in _PS1_INT_COLUMNS:
             out[c] = np.array([int(v) if v not in ("", "null", "NULL") else -1 for v in vals], dtype=np.int64)
         else:
-            out[c] = np.array([float(v) if v not in ("", "null", "NULL") else math.nan for v in vals])
+            f = np.array([float(v) if v not in ("", "null", "NULL") else math.nan for v in vals])
+            out[c] = np.where(f == -999.0, math.nan, f)  # MAST float sentinel, as in ps1.parse_csv
     return out
 
 
