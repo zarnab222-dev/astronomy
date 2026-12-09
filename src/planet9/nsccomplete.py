@@ -779,11 +779,13 @@ def nsc_completeness(orphans_raw: DetectionTable, box: Box, config: L.LinkConfig
                 tot[name][ij] += int(info["stage_nights"][st][o.inj_id] >= config.min_nights)
             if o.inj_id in found:
                 tot["recovered"][ij] += 1
-        for lk in links:
+        fitted: set[int] = set()
+        for lk in links:  # links are sorted best first: one distance fit per recovered object
             ids = inj_id[lk.det_index]
             if (ids >= 0).any():
                 best = int(np.bincount(ids[ids >= 0]).argmax())
-                if best in found:
+                if best in found and best not in fitted:
+                    fitted.add(best)
                     o = objs[best]
                     rt = float(np.linalg.norm(L.kepler_propagate(o.x0, o.v0, [(lk.state[2] - o.mjd_tt_ref) / L.DAYS_PER_YR])[0]))
                     r_fit.append((float(lk.r_au), float(lk.r_err_au), rt))
