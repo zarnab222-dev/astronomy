@@ -579,6 +579,20 @@ def season_box(grid: controls.Ephemeris, span: tuple[float, float], margin_deg: 
     return controls.path_box(ra, dec, margin_deg)
 
 
+def corridor_boxes(ra: np.ndarray, dec: np.ndarray, *, segment_deg: float, margin_deg: float
+                   ) -> list[tuple[float, float, float, float]]:
+    """Cover a track with RA/Dec boxes, one per piece no longer than ``segment_deg`` from its first
+    point, each padded by ``margin_deg`` (a corridor, much smaller than the track's bounding box)."""
+    boxes, i, n = [], 0, len(ra)
+    while i < n:
+        j = i
+        while j + 1 < n and controls.angsep_deg(ra[j + 1], dec[j + 1], ra[i], dec[i]) <= segment_deg:
+            j += 1
+        boxes.append(controls.path_box(np.asarray(ra[i:j + 2]), np.asarray(dec[i:j + 2]), margin_deg))
+        i = j + 1
+    return boxes
+
+
 def union_area_deg2(boxes: Sequence[tuple[float, float, float, float]], step_deg: float = 0.01) -> float:
     """Sky area of a union of RA/Dec boxes (RA may wrap), by sampling a grid in (RA, sin Dec)."""
     if not boxes:
@@ -705,9 +719,10 @@ def truth_rows(st: Mapping) -> dict[str, np.ndarray]:
 
 
 def harvest_field(st: Mapping, *, cache: Path, margin_deg: float = 0.1, seasons: Sequence[int] | None = None,
-                  tile_deg: float = 0.25) -> dict:
-    """Orphans (``nsc.orphan_sql`` cuts, unchanged) in a box per observing season along the path,
-    each restricted to that season's time span. Returns the labelled field and the season list."""
+                  tile_deg: float = 0.5, segment_deg: float = 0.5) -> dict:
+    """Orphans (``nsc.orphan_sql`` cuts, unchanged) in a corridor of boxes along each observing
+    season's path, each restricted to that season's time span. Returns the labelled field and the
+    box list (one record per box)."""
     cov = st["cov"]
     avail = st["covered"] & cov["deep"]
     spans = seasons_from_times(cov["mjd_mid"][avail])
@@ -720,29 +735,34 @@ def harvest_field(st: Mapping, *, cache: Path, margin_deg: float = 0.1, seasons:
     parts, info, errors = [], [], []
     for k in use:
         span = spans[k]
-        box = season_box(st["grids"][site], span, margin_deg)
-        rec = {"season": k, "mjd_span": span, "box": box, "area_deg2": controls.box_area_deg2(box),
-               "nights_available": nights_per[k]}
-        det = None
-        for attempt in range(4):  # finished tiles are cached, so a retry only redoes the failed ones
-            try:
-                det = nsc.harvest_orphans(*box, tile_deg=tile_deg, workers=2, cache_dir=cache / "sql")
-                break
-            except Exception as exc:  # noqa: BLE001 - a failed harvest is recorded, never an empty field
-                rec["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
-                if "too many clients" not in rec["error"] or attempt == 3:
+        tt = np.arange(span[0], span[1] + 0.5, 1.0)
+        tra, tdec = st["grids"][site].interpolate(tt)
+        for box in corridor_boxes(tra, tdec, segment_deg=segment_deg, margin_deg=margin_deg):
+            rec = {"season": k, "mjd_span": span, "box": box, "area_deg2": controls.box_area_deg2(box),
+                   "nights_available": nights_per[k]}
+            det = None
+            for attempt in range(4):  # finished tiles are cached, so a retry only redoes the failed ones
+                try:
+                    t_h = time.perf_counter()
+                    det = nsc.harvest_orphans(*box, tile_deg=tile_deg, workers=2, cache_dir=cache / "sql")
                     break
-                time.sleep(30.0 * (attempt + 1))
-        if det is None:
-            errors.append(rec)
+                except Exception as exc:  # noqa: BLE001 - a failed harvest is recorded, never an empty field
+                    rec["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                    if "too many clients" not in rec["error"] or attempt == 3:
+                        break
+                    time.sleep(30.0 * (attempt + 1))
+            if det is None:
+                errors.append(rec)
+                info.append(rec)
+                continue
+            rec.pop("error", None)
+            t = np.asarray(det.extra["mjd_start"], float)
+            det = det.select((t >= span[0]) & (t <= span[1]))
+            rec["n_orphans"] = len(det)
+            print(f"  harvest season {k} box {np.round(box, 3).tolist()}: {len(det)} orphans, "
+                  f"{time.perf_counter() - t_h:.0f} s", flush=True)
             info.append(rec)
-            continue
-        rec.pop("error", None)
-        t = np.asarray(det.extra["mjd_start"], float)
-        det = det.select((t >= span[0]) & (t <= span[1]))
-        rec["n_orphans"] = len(det)
-        info.append(rec)
-        parts.append(det)
+            parts.append(det)
     field = DetectionTable.concat(parts) if parts else None
     if field is not None:
         _, first = np.unique(field.det_id, return_index=True)

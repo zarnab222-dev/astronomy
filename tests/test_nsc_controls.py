@@ -165,6 +165,17 @@ def test_union_area_and_seasons():
     assert C.seasons_from_times([10.0, 20.0, 400.0, 410.0], gap_days=120, pad_days=1) == [(9.0, 21.0), (399.0, 411.0)]
 
 
+def test_corridor_boxes_cover_track_and_stay_narrow():
+    ra = np.linspace(10.0, 12.0, 201)
+    dec = np.linspace(-5.0, -4.0, 201)
+    boxes = C.corridor_boxes(ra, dec, segment_deg=0.5, margin_deg=0.1)
+    assert 4 <= len(boxes) <= 6
+    for r, d in zip(ra, dec):
+        assert any(controls._in_box(np.array([r]), np.array([d]), *b)[0] for b in boxes)
+    whole = controls.box_area_deg2(controls.path_box(ra, dec, 0.1))
+    assert C.union_area_deg2(boxes) < 0.6 * whole
+
+
 def test_label_field_rows_and_blind_drop_labels():
     from planet9.mining import nsc_orphans
     n = 3
