@@ -675,33 +675,65 @@ def _group_by(keys: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return uniq, inv, counts
 
 
-def select_orphans(dets: DetectionTable, *, match_radius_arcsec: float = 1.0,
-                   lon_deg: float = HALEAKALA_LON_DEG) -> OrphanResult:
-    """Keep detections of sources seen on exactly one night.
+def _n_far_nights(group: np.ndarray, night: np.ndarray, min_dn: int) -> np.ndarray:
+    """Per row: number of distinct nights in the same ``group`` at least ``min_dn`` nights away."""
+    pair = np.unique(np.column_stack([group, night]), axis=0)
+    span = int(night.max() - night.min()) + 2 * min_dn + 2 if len(night) else 1
+    key = pair[:, 0] * span + (pair[:, 1] - (night.min() if len(night) else 0))
+    k = group * span + (night - (night.min() if len(night) else 0))
+    start = np.searchsorted(key, group * span, side="left")
+    end = np.searchsorted(key, (group + 1) * span, side="left")
+    lo = np.searchsorted(key, k - min_dn, side="right") - start
+    hi = end - np.searchsorted(key, k + min_dn, side="left")
+    return np.maximum(lo, 0) + np.maximum(hi, 0)
 
-    Stages (cumulative):
-      1. ``single_night_objid``: drop every detection whose PS1 ``objID`` has detections on
-         two or more nights (static stars/galaxies, recurring artefacts).
+
+# Minimum night separation for two detections at one position to count as a static source, and
+# the number of such other nights required. Measured on the RA 37.5 / Dec 15 pilot cadence
+# (SIMULATION, 1000 random bound orbits per distance, review r1): with no gap, 8.3% (1200 AU)
+# and 14.2% (1500 AU) of a body's observed nights had another observed night within 1"
+# (consecutive nights near a stationary point); the rest are self-crossings of the looping path
+# 48-49 d or ~1 yr apart. Night loss at 1500 AU vs gap: 2-45 d 1.4%, 50 d 0.45% (1200 AU 0.27%,
+# 800 AU 0.12%). Cost on the real pilot (quality-passing core orphans, old rule 19,423/deg^2):
+# +43 at 2 d, +320 at 15 d, +558 (2.9%) at 50 d; requiring >= 2 other nights instead costs +3,605
+# (18.6%). 50 d is the smallest gap under 1% loss at 1500 AU *on this cadence* (the 48-49 d step
+# is a property of the pilot's night spacing): re-measure on a new field's cadence.
+ORPHAN_MIN_SEP_DAYS = 50.0
+ORPHAN_MIN_OTHER_NIGHTS = 1
+
+
+def select_orphans(dets: DetectionTable, *, match_radius_arcsec: float = 1.0,
+                   lon_deg: float = HALEAKALA_LON_DEG, min_sep_days: float = ORPHAN_MIN_SEP_DAYS,
+                   min_other_nights: int = ORPHAN_MIN_OTHER_NIGHTS) -> OrphanResult:
+    """Keep detections of sources not seen at the same position on other, well-separated nights.
+
+    A position is *static* when it is seen on >= ``min_other_nights`` other distinct nights at
+    least ``min_sep_days`` away (and always on a different night). Stages (cumulative):
+      1. ``single_night_objid``: drop every detection whose PS1 ``objID`` is static by that
+         rule (stars/galaxies, recurring artefacts).
       2. ``no_static_match``: drop candidates within ``match_radius_arcsec`` of the mean
-         position of any multi-night object (catches static sources split into several
-         objIDs by IPP association).
-      3. ``no_cross_night_match``: drop candidate pairs from *different* nights closer than
-         the radius (a static source both of whose objIDs are single-night).
-    A body at >250 AU moves >~2"/day, so its other-night detections are never within 1".
+         position of any static object (catches static sources split into several objIDs by
+         IPP association).
+      3. ``no_cross_night_match``: drop candidates whose other-night neighbours within the
+         radius satisfy the static rule (a static source all of whose objIDs are short-lived).
+    A slow body is *not* guaranteed to move > 1" between nights: near the stationary points of
+    its apparent path a body at >~1000 AU moves < 1"/day, and its looping path can cross
+    itself weeks to a year apart. ``min_sep_days=0, min_other_nights=1`` restores the old
+    rule (any other night within the radius), which loses 8-15% of nights at 1200-1500 AU.
     Missing objID (<=0) is treated as a unique object per detection. Use all detections
     (no quality cut) as input so that poor detections of stars still mark them static.
     """
     n = len(dets)
     night = night_index(dets.mjd, lon_deg)
+    min_dn = max(1, int(math.ceil(min_sep_days)))
+    k_req = max(1, int(min_other_nights))
     obj = dets.extra["objID"].astype(np.int64).copy()
     missing = obj <= 0
     obj[missing] = -(np.arange(missing.sum(), dtype=np.int64) + 1)
     uniq, inv, _ = _group_by(obj)
-    nmin = np.full(len(uniq), np.iinfo(np.int64).max)
-    nmax = np.full(len(uniq), np.iinfo(np.int64).min)
-    np.minimum.at(nmin, inv, night)
-    np.maximum.at(nmax, inv, night)
-    multi_obj = nmax > nmin
+    multi_obj = np.zeros(len(uniq), bool)
+    if n:
+        np.logical_or.at(multi_obj, inv, _n_far_nights(inv.astype(np.int64), night, min_dn) >= k_req)
     stage1 = ~multi_obj[inv]
 
     xyz = radec_to_xyz(dets.ra_deg, dets.dec_deg)
@@ -724,9 +756,12 @@ def select_orphans(dets: DetectionTable, *, match_radius_arcsec: float = 1.0,
         pairs = cKDTree(xyz[cand]).query_pairs(chord, output_type="ndarray")
         if len(pairs):
             a, b = cand[pairs[:, 0]], cand[pairs[:, 1]]
-            cross = night[a] != night[b]
-            stage3[a[cross]] = False
-            stage3[b[cross]] = False
+            far = np.abs(night[a] - night[b]) >= min_dn
+            src, other = np.r_[a[far], b[far]], np.r_[night[b[far]], night[a[far]]]
+            if len(src):
+                distinct = np.unique(np.column_stack([src, other]), axis=0)
+                n_other = np.bincount(distinct[:, 0], minlength=n)
+                stage3 &= n_other < k_req
     stages = {"all": np.ones(n, bool), "single_night_objid": stage1,
               "no_static_match": stage2, "no_cross_night_match": stage3}
     return OrphanResult(stage3, stages, n_static)
@@ -884,7 +919,8 @@ def build_exposures(dets: DetectionTable, *, quality: np.ndarray | None = None,
                     region: Region | None = None, cell_arcmin: float = 4.0,
                     faint_snr: tuple[float, float] = (3.0, 10.0), ref_min_nights: int = 3,
                     ref_bright_mag: float = 15.5, lon_deg: float = HALEAKALA_LON_DEG,
-                    survey: str = SURVEY) -> tuple[ExposureTable, Coverage]:
+                    survey: str = SURVEY, ref_max_psf_minus_kron: float | None = None
+                    ) -> tuple[ExposureTable, Coverage]:
     """One ``ExposureTable`` row per GPC1 exposure (frameID) present in ``dets``.
 
     * ``mjd``: UTC midpoint (identical for all detections of a frame).
@@ -899,6 +935,9 @@ def build_exposures(dets: DetectionTable, *, quality: np.ndarray | None = None,
       are only partly covered), with their median band magnitude;
       ``m50_recovery`` / ``recovery_width`` / ``recovery_eff`` from ``fit_recovery``.
       ``recovery_eff`` (bright-star plateau) folds in chip gaps and masked cells.
+      The reference includes galaxies unless ``ref_max_psf_minus_kron`` is set (reference objects
+      whose median single-epoch psf - kron magnitude exceeds it are dropped; PS1's point-source
+      cut is 0.05). Pilot: 42% of reference objects fainter than 15.5 exceed 0.05.
     """
     n = len(dets)
     qual = np.ones(n, bool) if quality is None else np.asarray(quality, bool)
@@ -919,6 +958,15 @@ def build_exposures(dets: DetectionTable, *, quality: np.ndarray | None = None,
         pair = np.unique(np.column_stack([o, nt]), axis=0)
         uo, cnt = np.unique(pair[:, 0], return_counts=True)
         static_ids = uo[cnt >= ref_min_nights]
+        if ref_max_psf_minus_kron is not None and "kronFlux" in x:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                dk = -2.5 * np.log10(flux / x["kronFlux"].astype(np.float64))
+            s = ref_ok & np.isin(obj, static_ids) & np.isfinite(dk)
+            ids, inv_s = np.unique(obj[s], return_inverse=True)
+            order_s = np.argsort(inv_s, kind="stable")
+            starts_s = np.flatnonzero(np.r_[True, np.diff(inv_s[order_s]) > 0])
+            med_dk = np.array([np.median(seg) for seg in np.split(dk[s][order_s], starts_s[1:])]) if len(ids) else np.zeros(0)
+            static_ids = np.setdiff1d(static_ids, ids[med_dk > ref_max_psf_minus_kron])
         acc = np.zeros((len(static_ids), 3))
         sel = ref_ok & np.isin(obj, static_ids)
         idx = np.searchsorted(static_ids, obj[sel])
