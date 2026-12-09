@@ -833,7 +833,16 @@ BANDS = {"near": (NEAR_CONFIG, (50.0, 90.0, 140.0)), "far": (P9_CONFIG, (200.0, 
 def load_or_harvest(box: Box, path: Path | None, cache_dir) -> DetectionTable:
     if path is not None and Path(path).exists():
         return DetectionTable.load(path)
-    det = nsc.harvest_orphans(box.ra_min, box.ra_max, box.dec_min, box.dec_max, workers=2, cache_dir=cache_dir)
+    # nsc.harvest_orphans, one tile at a time through ``query`` (retries the server's refusals)
+    tables = []
+    for t in nsc._tiles(box.ra_min, box.ra_max, box.dec_min, box.dec_max, 0.25):
+        cols = query(nsc.orphan_sql(*t), cache_dir)
+        if cols and len(cols.get("measid", ())):
+            tables.append(nsc.detections_from_columns(cols))
+    det = DetectionTable.concat(tables) if tables else nsc._empty_detections()
+    _, first = np.unique(det.det_id, return_index=True)
+    det = det.select(np.sort(first))
+    det = det.select(nsc.orphan_object_mask(det.extra["ndet"], det.extra["deltamjd"], det.extra["o_flags"]))
     if path is not None:
         det.save(path)
     return det
