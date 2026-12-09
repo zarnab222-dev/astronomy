@@ -257,6 +257,23 @@ def test_nulls_reproduce_chance_rate_on_pure_noise():
     assert bad > mu + 4 * np.sqrt(mu), (bad, mu)
 
 
+def test_search_is_equivariant_under_rotation_about_line_of_sight():
+    # the parallax_rotate null is only valid if rotating the observer by +a gives exactly the same links
+    # as rotating the detections by -a (regression: an x-only prediction variance broke this 2x)
+    from dataclasses import replace
+    exps, noise = _field(ope=60, seed=75, n_years=4)
+    cfg = L.LinkConfig(r_min_au=250, r_max_au=1000, min_nights=3, max_rms_arcsec=1.5)
+    obs = L.prepare_observations(noise, cfg)
+    grid = L._search_grid(obs, cfg)
+    a, n = np.radians(90.0), obs.basis[0]
+    s = L._rotate_about(obs.s_hat, n, -a)
+    xg, yg = L.gnomonic(s, obs.basis)
+    la = L.link(noise, cfg, _obs=replace(obs, s_hat=s, xg=xg, yg=yg), _grid=grid)
+    lb = L.link(noise, cfg, _obs=replace(obs, obs_pos=L._rotate_about(obs.obs_pos, n, a)), _grid=grid)
+    assert len(la) > 5
+    assert {tuple(l.obs_index) for l in la} == {tuple(l.obs_index) for l in lb}
+
+
 def test_nulls_do_not_link_real_objects():
     exps, noise = _field(ope=30, seed=81, n_years=4)
     mjd_ref = float(np.median(exps.mjd))

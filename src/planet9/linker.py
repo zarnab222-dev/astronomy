@@ -583,10 +583,10 @@ def _window_nonlinearity_au(obs: Observations, windows: list[np.ndarray]) -> flo
         perp = o - np.outer(o @ nvec, nvec)
         t = obs.t_yr[sel]
         a = np.column_stack([np.ones_like(t), t])
-        for k in (1, 2):
-            comp = perp @ obs.basis[k]
-            coef, *_ = np.linalg.lstsq(a, comp, rcond=None)
-            worst = max(worst, float(np.max(np.abs(comp - a @ coef))))
+        comp = perp @ obs.basis[1:3].T  # (n, 2)
+        coef, *_ = np.linalg.lstsq(a, comp, rcond=None)
+        # 2-D norm so the grid is invariant under rotations about the line of sight
+        worst = max(worst, float(np.max(np.linalg.norm(comp - a @ coef, axis=1))))
     return max(worst, 0.02)
 
 
@@ -695,7 +695,9 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
         on = np.ones_like(fn)
         zn = np.zeros_like(fn)
         gx = np.stack([on, zn, fn, zn, np.broadcast_to(jxn, fn.shape), np.broadcast_to(jxn * tn, fn.shape)], axis=-1)
-        var = np.einsum("kni,kij,knj->kn", gx, cov, gx)
+        gy = np.stack([zn, on, zn, fn, np.broadcast_to(jyn, fn.shape), np.broadcast_to(jyn * tn, fn.shape)], axis=-1)
+        # trace of the 2-D prediction covariance: rotation invariant
+        var = np.einsum("kni,kij,knj->kn", gx, cov, gx) + np.einsum("kni,kij,knj->kn", gy, cov, gy)
         sp = np.sqrt(np.maximum(var, 0))
         vabs = np.hypot(params[:, 2], params[:, 3])
         tol = config.link_tol_arcsec + 3.0 * sp + vabs[:, None] * slack[None, :]
@@ -740,10 +742,15 @@ def _extend(obs: Observations, seeds: list[np.ndarray], x: np.ndarray, y: np.nda
     return out
 
 
-def _search(obs: Observations, config: LinkConfig, obs_pos: np.ndarray, diag: dict) -> list[_Cand]:
+def _search_grid(obs: Observations, config: LinkConfig) -> tuple[np.ndarray, float]:
     windows = _season_windows(obs.night_t, config)
-    a_nl = _window_nonlinearity_au(obs, windows)
-    gammas = _gamma_grid(obs, windows, config)
+    return _gamma_grid(obs, windows, config), _window_nonlinearity_au(obs, windows)
+
+
+def _search(obs: Observations, config: LinkConfig, obs_pos: np.ndarray, diag: dict,
+            grid: tuple[np.ndarray, float] | None = None) -> list[_Cand]:
+    windows = _season_windows(obs.night_t, config)
+    gammas, a_nl = grid if grid is not None else _search_grid(obs, config)
     gamma_step = float(gammas[1] - gammas[0]) if len(gammas) > 1 else (1 / config.r_min_au - 1 / config.r_max_au)
     night_members = [np.flatnonzero(obs.night == n) for n in range(len(obs.night_t))]
     half_windows = [max(np.ptp(obs.night_t[w]) / 2, 1e-3) for w in windows]
@@ -1000,7 +1007,8 @@ def _mag_stats(table: DetectionTable, rows: np.ndarray) -> tuple[dict, float]:
 
 
 def link(table: DetectionTable, config: LinkConfig = LinkConfig(), *, diagnostics: dict | None = None,
-         _obs: Observations | None = None, _observer_sign: float = 1.0) -> list[Link]:
+         _obs: Observations | None = None, _observer_sign: float = 1.0,
+         _grid: tuple[np.ndarray, float] | None = None) -> list[Link]:
     """Find barycentric-orbit links with >= config.min_nights distinct nights.
 
     Links are sorted by (-n_nights, rms). ``diagnostics`` (if a dict is passed) is filled with
@@ -1014,7 +1022,7 @@ def link(table: DetectionTable, config: LinkConfig = LinkConfig(), *, diagnostic
     diag.update(obs.stats)
     obs_pos = obs.obs_pos * _observer_sign
     t1 = time.perf_counter()
-    cands = _search(obs, config, obs_pos, diag)
+    cands = _search(obs, config, obs_pos, diag, _grid)
     t2 = time.perf_counter()
     cands = _dedupe(cands)
     night_members = [np.flatnonzero(obs.night == n) for n in range(len(obs.night_t))]
@@ -1161,10 +1169,13 @@ def false_alarm_null(table: DetectionTable, config: LinkConfig = LinkConfig(), *
         variants = [_shuffle_nights(obs, rng, min_shift_days) for _ in range(n_realizations)]
     else:
         raise ValueError(f"unknown null kind {kind!r}")
+    # The chance rate depends on how densely the hypothesis space is searched, so every null reuses
+    # the 1/r grid of the real-geometry search.
+    grid = _search_grid(obs, config)
     all_links, diags = [], []
     for v in variants:
         d: dict = {}
-        all_links.append(link(table, config, diagnostics=d, _obs=v))
+        all_links.append(link(table, config, diagnostics=d, _obs=v, _grid=grid))
         diags.append(d)
     return NullResult(kind=kind, area_deg2=obs.area_deg2, links=all_links, diagnostics=diags)
 
@@ -1464,7 +1475,9 @@ def injection_recovery(background: DetectionTable, exposures: ExposureTable, *, 
         best = int(vals[np.argmax(cnt)])
         if (cnt.max() / len(ids) >= min_purity and best not in r_fit
                 and len(np.unique(keys[lk.det_index[ids == best]])) >= config.min_nights):
-            r_fit[best] = (lk.r_au, lk.r_err_au, objs[best].r_au)
+            o = objs[best]  # true distance at the link's reference epoch
+            r_true = float(np.linalg.norm(kepler_propagate(o.x0, o.v0, [(lk.state[2] - o.mjd_tt_ref) / DAYS_PER_YR])[0]))
+            r_fit[best] = (lk.r_au, lk.r_err_au, r_true)
             recovered[cell_of[best]] += 1
     return {
         "empirical_tag": "simulation (synthetic bound orbits injected at exposure epochs)",
