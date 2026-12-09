@@ -4,47 +4,400 @@
   {
    "designation": "523794",
    "n_raw": 837780,
-   "n_orphan": 325503,
-   "n_orphan_quality": 34362,
+   "n_orphan": 384138,
+   "n_orphan_quality": 67980,
    "truth_raw": 13,
    "truth_orphan": 13,
    "truth_kept": 10,
    "truth_nights_raw": 8,
    "truth_nights_kept": 7,
-   "n_links": 0,
-   "link_seconds": 400.7,
-   "score_recovered": false,
-   "score_best_link": -1,
-   "score_purity": 0.0,
-   "score_completeness": 0.0,
+   "n_links": 6,
+   "link_seconds": 1095.4,
+   "score_recovered": true,
+   "score_best_link": 0,
+   "score_purity": 1.0,
+   "score_completeness": 0.9,
    "score_n_true": 10,
    "score_n_true_nights": 7,
-   "score_n_link_true_nights": 0,
-   "n_false_links": 0,
+   "score_n_link_true_nights": 7,
+   "best_link": {
+    "n_nights": 7,
+    "n_detections": 9,
+    "time_span_days": 1461.0427154259232,
+    "r_au": 66.28657397352549,
+    "r_err_au": 0.001798302174557081,
+    "rdot_au_yr": -0.47610469833360747,
+    "ra_deg": 2.237978518220699,
+    "dec_deg": 4.824975451381595,
+    "vx_arcsec_yr": 2071.8850151955266,
+    "vy_arcsec_yr": 625.1170929627569,
+    "rms_arcsec": 0.11817465802154944,
+    "chi2": 13.463939691205429,
+    "dof": 9,
+    "mag_chi2_dof": 1.9719722253051997,
+    "n_injected": 0,
+    "truth_label": "",
+    "truth_purity": 0.0,
+    "bound": true,
+    "mjd_ref": 55895.658
+   },
+   "true_r_au": 66.28636696160694,
+   "true_r_au_definition": "barycentric distance at the link's reference epoch, from Horizons heliocentric r at each truth detection (quadratic in time); same quantity as best_link.r_au",
+   "true_r_helio_median_au": 65.88623013933,
+   "other_links": [
+    {
+     "n_nights": 6,
+     "n_detections": 6,
+     "time_span_days": 1133.8391206259184,
+     "r_au": 70.53755592973987,
+     "r_err_au": 0.0026131298727486265,
+     "rdot_au_yr": 0.22871287713888483,
+     "ra_deg": 2.6029912741372865,
+     "dec_deg": 4.870975565165572,
+     "vx_arcsec_yr": 2169.2739700008588,
+     "vy_arcsec_yr": 292.7698574935391,
+     "rms_arcsec": 0.5150370554626422,
+     "chi2": 182.0786165829538,
+     "dof": 7,
+     "mag_chi2_dof": 9.3551575756708,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 55105.36282268148,
+       "ra_deg": 1.19181807,
+       "dec_deg": 4.71243919,
+       "band": "r",
+       "mag": 20.446127341964832
+      },
+      {
+       "mjd": 55104.46578848148,
+       "ra_deg": 1.20228722,
+       "dec_deg": 4.71714355,
+       "band": "r",
+       "mag": 20.66638848029608
+      },
+      {
+       "mjd": 55088.51532928149,
+       "ra_deg": 1.38296333,
+       "dec_deg": 4.80298745,
+       "band": "r",
+       "mag": 21.604629231642622
+      },
+      {
+       "mjd": 55557.27124248148,
+       "ra_deg": 1.30352708,
+       "dec_deg": 4.47451135,
+       "band": "y",
+       "mag": 19.630986941495692
+      },
+      {
+       "mjd": 55452.471198281484,
+       "ra_deg": 2.01876509,
+       "dec_deg": 4.89373489,
+       "band": "i",
+       "mag": 21.653399314210535
+      },
+      {
+       "mjd": 56222.354449907405,
+       "ra_deg": 2.81680741,
+       "dec_deg": 4.84884773,
+       "band": "i",
+       "mag": 21.580230200079605
+      }
+     ]
+    },
+    {
+     "n_nights": 6,
+     "n_detections": 6,
+     "time_span_days": 1492.9071828259184,
+     "r_au": 76.04397990149484,
+     "r_err_au": 0.004538160131965488,
+     "rdot_au_yr": 0.01425796752486049,
+     "ra_deg": 2.3805632944995114,
+     "dec_deg": 4.953084160260625,
+     "vx_arcsec_yr": 2585.2749379070588,
+     "vy_arcsec_yr": 700.6343819608674,
+     "rms_arcsec": 0.6428952852533187,
+     "chi2": 304.4434756564039,
+     "dof": 7,
+     "mag_chi2_dof": 32.99029170738763,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 55501.23259158149,
+       "ra_deg": 1.18373217,
+       "dec_deg": 4.60480693,
+       "band": "z",
+       "mag": 20.949521508141284
+      },
+      {
+       "mjd": 55483.34982398149,
+       "ra_deg": 1.336538,
+       "dec_deg": 4.68469904,
+       "band": "i",
+       "mag": 21.763930056694317
+      },
+      {
+       "mjd": 55449.547615681484,
+       "ra_deg": 1.67022263,
+       "dec_deg": 4.84081683,
+       "band": "g",
+       "mag": 20.068826168875983
+      },
+      {
+       "mjd": 56204.45816090741,
+       "ra_deg": 2.89064894,
+       "dec_deg": 5.12452536,
+       "band": "i",
+       "mag": 21.796584024026036
+      },
+      {
+       "mjd": 56569.50070550741,
+       "ra_deg": 3.62332703,
+       "dec_deg": 5.32181876,
+       "band": "g",
+       "mag": 21.950666851528137
+      },
+      {
+       "mjd": 56942.45479850741,
+       "ra_deg": 4.27714055,
+       "dec_deg": 5.48055497,
+       "band": "i",
+       "mag": 20.405285069236125
+      }
+     ]
+    },
+    {
+     "n_nights": 6,
+     "n_detections": 6,
+     "time_span_days": 1133.829078125913,
+     "r_au": 54.20890676008563,
+     "r_err_au": 0.0034178009345703785,
+     "rdot_au_yr": -0.25320628556383545,
+     "ra_deg": 2.5245658998753018,
+     "dec_deg": 4.672901155640847,
+     "vx_arcsec_yr": 2402.7897525431854,
+     "vy_arcsec_yr": 366.21666589940105,
+     "rms_arcsec": 0.7538173659477297,
+     "chi2": 331.48614577033993,
+     "dof": 7,
+     "mag_chi2_dof": 6.372892862848417,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 55088.525371781485,
+       "ra_deg": 1.21791812,
+       "dec_deg": 4.59112543,
+       "band": "r",
+       "mag": 21.602862395645733
+      },
+      {
+       "mjd": 55478.28051798148,
+       "ra_deg": 1.52688868,
+       "dec_deg": 4.52359372,
+       "band": "g",
+       "mag": 21.87174657304039
+      },
+      {
+       "mjd": 55452.471198281484,
+       "ra_deg": 1.91132788,
+       "dec_deg": 4.7036496,
+       "band": "i",
+       "mag": 21.839752674483552
+      },
+      {
+       "mjd": 55449.53677458149,
+       "ra_deg": 1.95409603,
+       "dec_deg": 4.72288532,
+       "band": "g",
+       "mag": 20.826987697771735
+      },
+      {
+       "mjd": 56222.354449907405,
+       "ra_deg": 2.69756329,
+       "dec_deg": 4.63688076,
+       "band": "i",
+       "mag": 21.347475025253154
+      },
+      {
+       "mjd": 56204.47043680741,
+       "ra_deg": 2.95485415,
+       "dec_deg": 4.76310032,
+       "band": "i",
+       "mag": 21.85728814312928
+      }
+     ]
+    },
+    {
+     "n_nights": 6,
+     "n_detections": 7,
+     "time_span_days": 715.0513846999893,
+     "r_au": 80.21017268432854,
+     "r_err_au": 0.006061879563985175,
+     "rdot_au_yr": 0.31270438370108933,
+     "ra_deg": 2.0546667312831826,
+     "dec_deg": 4.436768119290794,
+     "vx_arcsec_yr": 2315.3581763026523,
+     "vy_arcsec_yr": 402.7848818157054,
+     "rms_arcsec": 0.9484534444029835,
+     "chi2": 866.9476605249135,
+     "dof": 7,
+     "mag_chi2_dof": 14.547062181313786,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 55103.41840158148,
+       "ra_deg": 0.57550805,
+       "dec_deg": 4.21044711,
+       "band": "r",
+       "mag": 21.452304856940923
+      },
+      {
+       "mjd": 55104.45641378148,
+       "ra_deg": 0.5661542,
+       "dec_deg": 4.20557222,
+       "band": "r",
+       "mag": 20.422405731495637
+      },
+      {
+       "mjd": 55104.46578848148,
+       "ra_deg": 0.56623301,
+       "dec_deg": 4.20566837,
+       "band": "r",
+       "mag": 20.54491246478775
+      },
+      {
+       "mjd": 55088.51532928149,
+       "ra_deg": 0.71959559,
+       "dec_deg": 4.27919928,
+       "band": "r",
+       "mag": 22.14479956542451
+      },
+      {
+       "mjd": 55478.30510708148,
+       "ra_deg": 1.14753648,
+       "dec_deg": 4.28175421,
+       "band": "r",
+       "mag": 22.069053114898466
+      },
+      {
+       "mjd": 55452.493638281485,
+       "ra_deg": 1.39440084,
+       "dec_deg": 4.40119159,
+       "band": "r",
+       "mag": 22.053395587377352
+      },
+      {
+       "mjd": 55803.56671398148,
+       "ra_deg": 2.17949896,
+       "dec_deg": 4.57350059,
+       "band": "r",
+       "mag": 21.869142767055784
+      }
+     ]
+    },
+    {
+     "n_nights": 5,
+     "n_detections": 6,
+     "time_span_days": 1082.0061779398457,
+     "r_au": 100.20905161809364,
+     "r_err_au": 0.004574873549446737,
+     "rdot_au_yr": 0.2843235661900211,
+     "ra_deg": 2.5948521996551244,
+     "dec_deg": 4.586642556111234,
+     "vx_arcsec_yr": 925.9418556564469,
+     "vy_arcsec_yr": 986.281426886876,
+     "rms_arcsec": 0.45878747588053626,
+     "chi2": 150.42579827823428,
+     "dof": 5,
+     "mag_chi2_dof": 58.41373988270386,
+     "n_injected": 0,
+     "truth_label": "",
+     "truth_purity": 0.0,
+     "bound": true,
+     "detections": [
+      {
+       "mjd": 55852.35302618148,
+       "ra_deg": 2.36863442,
+       "dec_deg": 4.50168625,
+       "band": "i",
+       "mag": 21.800128350952924
+      },
+      {
+       "mjd": 55852.36576368148,
+       "ra_deg": 2.36879591,
+       "dec_deg": 4.50174672,
+       "band": "i",
+       "mag": 21.658767951795458
+      },
+      {
+       "mjd": 56220.329041107405,
+       "ra_deg": 2.60943926,
+       "dec_deg": 4.7694867,
+       "band": "r",
+       "mag": 21.12757125203537
+      },
+      {
+       "mjd": 56204.45816090741,
+       "ra_deg": 2.73600068,
+       "dec_deg": 4.82011037,
+       "band": "i",
+       "mag": 21.917151341039922
+      },
+      {
+       "mjd": 56141.51019500741,
+       "ra_deg": 3.19528061,
+       "dec_deg": 4.97579122,
+       "band": "y",
+       "mag": 19.62354748334426
+      },
+      {
+       "mjd": 56934.366163907405,
+       "ra_deg": 3.25771339,
+       "dec_deg": 5.36914479,
+       "band": "i",
+       "mag": 18.869882164420638
+      }
+     ]
+    }
+   ],
+   "n_false_links": 5,
    "diagnostics": {
-    "n_input": 34362,
-    "n_valid": 34362,
-    "n_night_detections": 32503,
-    "n_stationary_removed": 0,
-    "n_obs": 32503,
+    "n_input": 67980,
+    "n_valid": 67980,
+    "n_night_detections": 53120,
+    "n_stationary_removed": 14677,
+    "n_obs": 38443,
     "n_nights": 49,
-    "field_radius_deg": 2.383446488148099,
-    "area_deg2": 4.047500000000001,
-    "prepare_seconds": 0.1833129999868106,
+    "field_radius_deg": 2.4994064713548574,
+    "area_deg2": 4.0875,
+    "prepare_seconds": 0.2383485000464134,
     "n_windows": 7,
-    "window_nonlinearity_au": 0.2116105236374005,
-    "n_gamma": 212,
-    "gamma_step": 6.853733268827582e-05,
-    "n_steps": 475,
-    "n_pairs": 122858133,
-    "n_seeds": 314674,
+    "window_nonlinearity_au": 0.2218481732599427,
+    "n_gamma": 222,
+    "gamma_step": 6.545006545006539e-05,
+    "n_steps": 518,
+    "n_pairs": 192177647,
+    "n_seeds": 850822,
     "n_giant_components": 0,
-    "n_search_candidates": 0,
-    "n_deduped_candidates": 0,
-    "n_links": 0,
-    "search_seconds": 400.49509669997497,
-    "fit_seconds": 0.007780400017509237,
-    "total_seconds": 400.68740600001183
+    "n_search_candidates": 81,
+    "n_deduped_candidates": 25,
+    "n_links": 6,
+    "search_seconds": 1094.024093999993,
+    "fit_seconds": 1.122923000017181,
+    "total_seconds": 1095.3873508999823
    }
   }
  ]
