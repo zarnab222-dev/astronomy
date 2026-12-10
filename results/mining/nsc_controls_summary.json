@@ -1,0 +1,387 @@
+{
+ "empirical_tag": "measurement (real NSC DR2 rows, Horizons truth used only for scoring)",
+ "controls": [
+  {
+   "designation": "136199",
+   "name": "136199 Eris (2003 UB313)",
+   "stratum": "D_ge60",
+   "status": "linked",
+   "eligible": true,
+   "n_query_errors": 0,
+   "r_helio_au": 96.29253520631,
+   "vmag_range": [
+    18.590697793758913,
+    18.69
+   ],
+   "nights_inside_fov_deep": 41,
+   "nights_available": 32,
+   "nights_detected_any_cut": 27,
+   "nights_after_orphan_selection": 27,
+   "nights_linked": 27,
+   "recovered": true,
+   "purity": 1.0,
+   "fitted_r_au": 96.27793592757664,
+   "true_r_au": 96.27810815529193,
+   "fitted_minus_true_r_au": -0.00017222771529645797,
+   "chi2_dof": 1.4976675137043733,
+   "rms_arcsec": 0.026400688433688972,
+   "mag_chi2_dof": 0.36076447980921783,
+   "n_false_links": 0,
+   "field_area_deg2": 1.3659999999999999,
+   "field_n_orphans": 2392,
+   "link_seconds": 7.8,
+   "known_check": "match",
+   "known_check_names_object": true,
+   "selection_lost_first_cut": {
+    "deltamjd": 0,
+    "o_flags": 0,
+    "flags": 0,
+    "fwhm_ratio": 0,
+    "magerr": 0
+   },
+   "truth_season_windows": {
+    "n_nights": 27,
+    "window_nights": [
+     4,
+     7,
+     5,
+     5,
+     4,
+     2
+    ],
+    "max_window_nights": 7,
+    "seed_min_nights": 3,
+    "seedable": true
+   }
+  },
+  {
+   "designation": "2014 UZ224",
+   "name": "(2014 UZ224)",
+   "stratum": "D_ge60",
+   "status": "linked",
+   "eligible": true,
+   "n_query_errors": 0,
+   "r_helio_au": 91.53529837967,
+   "vmag_range": [
+    23.10271430737088,
+    23.25057541697749
+   ],
+   "nights_inside_fov_deep": 16,
+   "nights_available": 12,
+   "nights_detected_any_cut": 19,
+   "nights_after_orphan_selection": 17,
+   "nights_linked": 17,
+   "recovered": true,
+   "purity": 1.0,
+   "fitted_r_au": 91.46161110037494,
+   "true_r_au": 91.46222574952468,
+   "fitted_minus_true_r_au": -0.0006146491497389661,
+   "chi2_dof": 0.38902838348082514,
+   "rms_arcsec": 0.07319813173547217,
+   "mag_chi2_dof": 1.1833692506172946,
+   "n_false_links": 0,
+   "field_area_deg2": 1.2688000000000001,
+   "field_n_orphans": 2324,
+   "link_seconds": 16.8,
+   "known_check": "match",
+   "known_check_names_object": true,
+   "selection_lost_first_cut": {
+    "deltamjd": 0,
+    "o_flags": 1,
+    "flags": 0,
+    "fwhm_ratio": 3,
+    "magerr": 0
+   },
+   "truth_season_windows": {
+    "n_nights": 17,
+    "window_nights": [
+     5,
+     3,
+     3,
+     2,
+     4
+    ],
+    "max_window_nights": 5,
+    "seed_min_nights": 3,
+    "seedable": true
+   }
+  },
+  {
+   "designation": "2015 KF172",
+   "name": "(2015 KF172)",
+   "stratum": "D_ge60",
+   "status": "linked",
+   "eligible": true,
+   "n_query_errors": 2,
+   "r_helio_au": 64.09325059109,
+   "vmag_range": [
+    23.540572461966047,
+    23.744
+   ],
+   "nights_inside_fov_deep": 6,
+   "nights_available": 6,
+   "nights_detected_any_cut": 7,
+   "nights_after_orphan_selection": 7,
+   "nights_linked": null,
+   "recovered": false,
+   "purity": 0.0,
+   "fitted_r_au": null,
+   "true_r_au": null,
+   "fitted_minus_true_r_au": null,
+   "chi2_dof": null,
+   "rms_arcsec": null,
+   "mag_chi2_dof": null,
+   "n_false_links": 0,
+   "field_area_deg2": 1.0014,
+   "field_n_orphans": 3594,
+   "link_seconds": 0.2,
+   "known_check": null,
+   "known_check_names_object": null,
+   "selection_lost_first_cut": {
+    "deltamjd": 0,
+    "o_flags": 0,
+    "flags": 0,
+    "fwhm_ratio": 0,
+    "magerr": 0
+   },
+   "truth_season_windows": {
+    "n_nights": 7,
+    "window_nights": [
+     2,
+     2,
+     2
+    ],
+    "max_window_nights": 2,
+    "seed_min_nights": 3,
+    "seedable": false
+   }
+  }
+ ],
+ "recovered_fraction_in_band": {
+  "band_au": [
+   45.0,
+   150.0
+  ],
+  "k": 2,
+  "n": 3,
+  "fraction": 0.6666666666666666,
+  "ci95_clopper_pearson": [
+   0.09429932405024612,
+   0.9915962413403874
+  ],
+  "designations": [
+   "136199",
+   "2014 UZ224",
+   "2015 KF172"
+  ]
+ },
+ "false_links": {
+  "n": 0,
+  "area_deg2_summed_over_fields": 3.6362,
+  "per_deg2": 0.0
+ },
+ "time_convention": {
+  "model": "along_start = c[object,season] + delta*rate + beta*rate*exptime/2; beta=1: mjd is exposure start, beta=0: mjd is mid-exposure",
+  "sigma": "catalogue raerr/decerr (+0.01 arcsec in quadrature)",
+  "all": {
+   "n": 84,
+   "n_groups": 15,
+   "delta_s": -114.06782543142018,
+   "delta_err_s": 179.41809414825914,
+   "beta": 2.8253306899377604,
+   "beta_err": 3.6837819606608178,
+   "chi2_dof": 3.0561619446132093,
+   "error_scale": 1.74818818912988,
+   "n_clipped": 0
+  },
+  "c4d": {
+   "fit": {
+    "n": 84,
+    "n_groups": 15,
+    "delta_s": -114.06782543142018,
+    "delta_err_s": 179.41809414825914,
+    "beta": 2.8253306899377604,
+    "beta_err": 3.6837819606608178,
+    "chi2_dof": 3.0561619446132093,
+    "error_scale": 1.74818818912988,
+    "n_clipped": 0
+   },
+   "n": 84,
+   "median_along_start": 0.016841996795421935,
+   "median_along_mid": 0.004331184750038517,
+   "median_cross": 0.005086353879529754,
+   "median_predicted_half_exposure_shift": 0.015514517470687529,
+   "exptime_values": [
+    40.0,
+    45.0,
+    56.0,
+    57.0,
+    66.0,
+    90.0,
+    100.0,
+    108.0,
+    150.0,
+    200.0
+   ],
+   "rate_range_arcsec_hr": [
+    0.357190149815193,
+    2.0582085259759273
+   ]
+  }
+ },
+ "recovered_fraction_in_band_no_query_errors": {
+  "note": "same, excluding controls whose verdict rests on incomplete night/harvest queries",
+  "k": 2,
+  "n": 2,
+  "ci95_clopper_pearson": [
+   0.15811388300841903,
+   1.0
+  ],
+  "designations": [
+   "136199",
+   "2014 UZ224"
+  ]
+ },
+ "not_run_reason": "Data Lab (db02) 'too many clients' / read timeouts 2026-12-09 ~18:30-21:00; batch stopped",
+ "not_run": [
+  "2017 HT119",
+  "2017 OF201",
+  "2021 LL37",
+  "2022 QF261",
+  "2025 NE552",
+  "2026 EE138",
+  "225088",
+  "523794",
+  "528381",
+  "532037",
+  "612584",
+  "620074",
+  "19308",
+  "2011 BT163",
+  "2014 HC211",
+  "2015 KO162",
+  "386723",
+  "42301",
+  "184314",
+  "2026 EJ134"
+ ],
+ "time_convention_tracklets": {
+  "empirical_tag": "measurement (NSC DR2 orphans of the cached COSMOS pilot, 150-151, +2..+3 deg; no catalogue of known objects used: straight-line intra-night tracklets of fast movers)",
+  "model": "t_eff = mjd + f * exptime; f = 0.5 -> mjd is exposure start (centroid at mid-exposure); f = 0 -> mjd is mid",
+  "n_tracklets": 2553,
+  "n_tracklets_mixed_exptime": 1141,
+  "n_tracklets_clean": 607,
+  "tracklet_rate_arcsec_hr_quantiles": [
+   22.07491455461168,
+   40.92518733581745,
+   187.41308019444233
+  ],
+  "exptime_values_in_tracklets": [
+   10.0,
+   20.0,
+   25.0,
+   30.0,
+   40.0,
+   45.0,
+   45.6998,
+   55.0,
+   60.0,
+   70.0,
+   80.0,
+   85.0,
+   86.0,
+   90.0,
+   100.0,
+   110.0,
+   120.0,
+   130.0,
+   135.0,
+   145.0,
+   160.0,
+   174.0,
+   180.0,
+   200.0,
+   250.0,
+   280.0,
+   285.0,
+   300.0,
+   330.0,
+   500.0,
+   600.0,
+   999.9997,
+   1000.0,
+   1060.0,
+   1200.0
+  ],
+  "fit_all": {
+   "f_best": 0.105,
+   "f_1sigma": [
+    0.08,
+    0.125
+   ],
+   "chi2_min": 40748427.42283584,
+   "dof": 14891,
+   "chi2_dof": 2736.44667402027,
+   "chi2_at_f0": 40798670.04797199,
+   "chi2_at_f0.5": 41480003.03845639,
+   "n_tracklets": 2553,
+   "n_detections": 12552
+  },
+  "fit_mixed_exptime": {
+   "f_best": 0.105,
+   "f_1sigma": [
+    0.08,
+    0.13
+   ],
+   "chi2_min": 22626679.26470782,
+   "dof": 6213,
+   "chi2_dof": 3641.828305924323,
+   "chi2_at_f0": 22676921.88984391,
+   "chi2_at_f0.5": 23358254.880328324,
+   "n_tracklets": 1141,
+   "n_detections": 5389
+  },
+  "fit_clean": {
+   "f_best": 0.47,
+   "f_1sigma": [
+    0.465,
+    0.475
+   ],
+   "chi2_min": 3319.2494779301423,
+   "dof": 4497,
+   "chi2_dof": 0.7381030638047904,
+   "chi2_at_f0": 10638.689079460079,
+   "chi2_at_f0.5": 3347.2197864363807,
+   "n_tracklets": 607,
+   "n_detections": 3463
+  },
+  "fit_clean_halves_f_best": [
+   0.495,
+   0.44
+  ],
+  "fit_clean_with_exposure_ge_300s": {
+   "f_best": 0.445,
+   "f_1sigma": [
+    0.435,
+    0.45
+   ],
+   "chi2_min": 1234.6987022783478,
+   "dof": 813,
+   "chi2_dof": 1.5186945907482754,
+   "chi2_at_f0": 3873.1949792221117,
+   "chi2_at_f0.5": 1275.3502185531283,
+   "n_tracklets": 114,
+   "n_detections": 635
+  },
+  "clean_rule": "mixed-exposure-time tracklets whose better fit of f = 0 or f = 0.5 has chi2/dof < 10",
+  "seconds": 157.6
+ },
+ "sample": {
+  "written": "2026-12-09, before any NSC control was labelled or linked",
+  "population": "SBDB TNO+CEN, H < 7.6; two-body screen: >= 5 (instrument, night) with the place inside an NSC exposure's containing circle, predicted band mag <= 5-sigma limit, r >= 40 AU",
+  "n_sbdb": 4271,
+  "n_screen_tight": 1055,
+  "rule": "every object in D (r >= 60 AU); a uniform random sample (numpy default_rng(20261209), sorted by pdes) of 6 from M (45-60 AU, inside the near band) and 2 from N (40-45 AU, below the near band's r_min, reported but excluded from the in-band recovered fraction). Each is then verified with Horizons and detector coverage; one that fails >= 5 available nights is reported as failing, not replaced.",
+  "reason": "1055 objects pass the screen; at ~10-30 min per labelled, harvested and linked field the full list is not feasible, and a random sample keeps the recovered fraction unbiased within each stratum."
+ }
+}

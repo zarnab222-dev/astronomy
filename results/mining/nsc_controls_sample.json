@@ -1,0 +1,186 @@
+{
+ "written": "2026-12-09, before any NSC control was labelled or linked",
+ "population": "SBDB TNO+CEN, H < 7.6; two-body screen: >= 5 (instrument, night) with the place inside an NSC exposure's containing circle, predicted band mag <= 5-sigma limit, r >= 40 AU",
+ "n_sbdb": 4271,
+ "n_screen_tight": 1055,
+ "rule": "every object in D (r >= 60 AU); a uniform random sample (numpy default_rng(20261209), sorted by pdes) of 6 from M (45-60 AU, inside the near band) and 2 from N (40-45 AU, below the near band's r_min, reported but excluded from the in-band recovered fraction). Each is then verified with Horizons and detector coverage; one that fails >= 5 available nights is reported as failing, not replaced.",
+ "reason": "1055 objects pass the screen; at ~10-30 min per labelled, harvested and linked field the full list is not feasible, and a random sample keeps the recovered fraction unbiased within each stratum.",
+ "strata": {
+  "D_ge60": {
+   "n_population": 15,
+   "selected": [
+    {
+     "pdes": "136199",
+     "name": "136199 Eris (2003 UB313)",
+     "r_two_body_au": 96.3,
+     "v_two_body": 18.56,
+     "screen_nights_tight": 41
+    },
+    {
+     "pdes": "2014 UZ224",
+     "name": "(2014 UZ224)",
+     "r_two_body_au": 91.5,
+     "v_two_body": 23.08,
+     "screen_nights_tight": 21
+    },
+    {
+     "pdes": "2015 KF172",
+     "name": "(2015 KF172)",
+     "r_two_body_au": 64.1,
+     "v_two_body": 23.53,
+     "screen_nights_tight": 8
+    },
+    {
+     "pdes": "2017 HT119",
+     "name": "(2017 HT119)",
+     "r_two_body_au": 78.2,
+     "v_two_body": 22.56,
+     "screen_nights_tight": 11
+    },
+    {
+     "pdes": "2017 OF201",
+     "name": "(2017 OF201)",
+     "r_two_body_au": 86.4,
+     "v_two_body": 22.85,
+     "screen_nights_tight": 8
+    },
+    {
+     "pdes": "2021 LL37",
+     "name": "(2021 LL37)",
+     "r_two_body_au": 74.5,
+     "v_two_body": 22.79,
+     "screen_nights_tight": 7
+    },
+    {
+     "pdes": "2022 QF261",
+     "name": "(2022 QF261)",
+     "r_two_body_au": 61.6,
+     "v_two_body": 22.99,
+     "screen_nights_tight": 6
+    },
+    {
+     "pdes": "2025 NE552",
+     "name": "(2025 NE552)",
+     "r_two_body_au": 64.3,
+     "v_two_body": 22.47,
+     "screen_nights_tight": 10
+    },
+    {
+     "pdes": "2026 EE138",
+     "name": "(2026 EE138)",
+     "r_two_body_au": 74.7,
+     "v_two_body": 22.66,
+     "screen_nights_tight": 6
+    },
+    {
+     "pdes": "225088",
+     "name": "225088 Gonggong (2007 OR10)",
+     "r_two_body_au": 88.1,
+     "v_two_body": 21.24,
+     "screen_nights_tight": 12
+    },
+    {
+     "pdes": "523794",
+     "name": "523794 (2015 RR245)",
+     "r_two_body_au": 63.6,
+     "v_two_body": 21.83,
+     "screen_nights_tight": 17
+    },
+    {
+     "pdes": "528381",
+     "name": "528381 (2008 ST291)",
+     "r_two_body_au": 60.9,
+     "v_two_body": 22.04,
+     "screen_nights_tight": 17
+    },
+    {
+     "pdes": "532037",
+     "name": "532037 Chiminigagua (2013 FY27)",
+     "r_two_body_au": 80.4,
+     "v_two_body": 22.12,
+     "screen_nights_tight": 31
+    },
+    {
+     "pdes": "612584",
+     "name": "612584 (2003 QX113)",
+     "r_two_body_au": 60.2,
+     "v_two_body": 22.72,
+     "screen_nights_tight": 7
+    },
+    {
+     "pdes": "620074",
+     "name": "620074 (2013 AT183)",
+     "r_two_body_au": 62.2,
+     "v_two_body": 22.83,
+     "screen_nights_tight": 5
+    }
+   ]
+  },
+  "M_45_60": {
+   "n_population": 291,
+   "selected": [
+    {
+     "pdes": "19308",
+     "name": "19308 (1996 TO66)",
+     "r_two_body_au": 47.4,
+     "v_two_body": 21.52,
+     "screen_nights_tight": 14
+    },
+    {
+     "pdes": "2011 BT163",
+     "name": "(2011 BT163)",
+     "r_two_body_au": 45.0,
+     "v_two_body": 22.7,
+     "screen_nights_tight": 9
+    },
+    {
+     "pdes": "2014 HC211",
+     "name": "(2014 HC211)",
+     "r_two_body_au": 50.3,
+     "v_two_body": 23.22,
+     "screen_nights_tight": 9
+    },
+    {
+     "pdes": "2015 KO162",
+     "name": "(2015 KO162)",
+     "r_two_body_au": 48.0,
+     "v_two_body": 22.68,
+     "screen_nights_tight": 19
+    },
+    {
+     "pdes": "386723",
+     "name": "386723 (2009 YE7)",
+     "r_two_body_au": 50.7,
+     "v_two_body": 21.58,
+     "screen_nights_tight": 16
+    },
+    {
+     "pdes": "42301",
+     "name": "42301 (2001 UR163)",
+     "r_two_body_au": 53.0,
+     "v_two_body": 21.34,
+     "screen_nights_tight": 15
+    }
+   ]
+  },
+  "N_40_45": {
+   "n_population": 749,
+   "selected": [
+    {
+     "pdes": "184314",
+     "name": "184314 Mbabamwanawaresa (2005 EO302)",
+     "r_two_body_au": 41.3,
+     "v_two_body": 22.47,
+     "screen_nights_tight": 18
+    },
+    {
+     "pdes": "2026 EJ134",
+     "name": "(2026 EJ134)",
+     "r_two_body_au": 42.5,
+     "v_two_body": 23.71,
+     "screen_nights_tight": 5
+    }
+   ]
+  }
+ }
+}
