@@ -22,7 +22,7 @@ for d in names:
     print("START", d, time.strftime("%H:%M"), flush=True)
     try:
         res = C.run_nsc_control(d, exp, rows[d]["exposure_index"], cache=CACHE,
-                                group_deg=0.0 if d == "136199" else 0.1)
+                                group_deg=0.0 if d in ("136199", "2015 KF172") else 0.1)
         res["screen"] = {k: v for k, v in rows[d].items() if k != "exposure_index"}
         out.write_text(json.dumps(res, indent=1))
         b = res.get("blind", {})

@@ -1,4 +1,4 @@
-"""Run a module at idle priority so it yields to anything else on the machine.
+"""Run a module (or a .py script path) at idle priority so it yields to anything else on the machine.
 
     python scripts/lowprio.py planet9.mining control 90377 --out results/mining/control_90377.json
 
@@ -37,4 +37,7 @@ if len(sys.argv) < 2:
     sys.exit("usage: lowprio.py <module> [args...]")
 module = sys.argv[1]
 sys.argv = sys.argv[1:]
-runpy.run_module(module, run_name="__main__", alter_sys=True)
+if module.endswith(".py"):
+    runpy.run_path(module, run_name="__main__")
+else:
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
