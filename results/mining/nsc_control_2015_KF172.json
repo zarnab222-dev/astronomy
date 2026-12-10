@@ -103,7 +103,7 @@
     57164.1555691852,
     57166.06729547509
    ],
-   "error": "RuntimeError: Data Lab request failed after 4 attempts: The read operation timed out"
+   "error": "DataLabError: HTTP 400: Error: connection to server at \"db02.datalab.noirlab.edu\" (140.252.30.71), port 5432 failed: FATAL:  sorry, too many clients already"
   }
  ],
  "exposures": {
@@ -1820,7 +1820,7 @@
    "n_nights": 16,
    "field_radius_deg": 2.5484196934663403,
    "area_deg2": 1.0225000000000002,
-   "prepare_seconds": 0.013432100007776171,
+   "prepare_seconds": 0.028260399994906038,
    "n_windows": 4,
    "window_nonlinearity_au": 0.10019228457128271,
    "n_gamma": 108,
@@ -1832,14 +1832,14 @@
    "n_search_candidates": 0,
    "n_deduped_candidates": 0,
    "n_links": 0,
-   "search_seconds": 0.23020570003427565,
-   "fit_seconds": 0.0006682999664917588,
-   "total_seconds": 0.24433719995431602
+   "search_seconds": 0.1975461999536492,
+   "fit_seconds": 0.0006643000524491072,
+   "total_seconds": 0.2265084000537172
   }
  },
  "recovered": false,
  "status": "linked",
- "seconds_total": 1547.0,
+ "seconds_total": 1546.7,
  "screen": {
   "pdes": "2015 KF172",
   "full_name": "       (2015 KF172)",

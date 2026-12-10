@@ -229,6 +229,20 @@
    ]
   }
  },
+ "recovered_fraction_in_band_no_query_errors": {
+  "note": "same, excluding controls whose verdict rests on incomplete night/harvest queries",
+  "k": 2,
+  "n": 2,
+  "ci95_clopper_pearson": [
+   0.15811388300841903,
+   1.0
+  ],
+  "designations": [
+   "136199",
+   "2014 UZ224"
+  ]
+ },
+ "not_run_reason": "Data Lab (db02) 'too many clients' / read timeouts 2026-12-09 ~18:30-21:00; batch stopped",
  "not_run": [
   "2017 HT119",
   "2017 OF201",
