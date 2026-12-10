@@ -2,11 +2,12 @@ import json, sys, time, traceback
 from pathlib import Path
 from planet9 import nsc_controls as C
 from planet9.detections import ExposureTable
-RES = Path("D:/sandbox/astronomy/.claude/worktrees/agent-a964ee65019c963df/results/mining")
-CACHE = Path("D:/sandbox/astronomy/data/archive_cache/nsc_controls")
+ROOT = Path(__file__).resolve().parents[1]
+RES = ROOT / "results" / "mining"
+CACHE = ROOT / "data" / "archive_cache" / "nsc_controls"
 sample = json.load(open(RES / "nsc_controls_sample.json"))
 rows = {r["pdes"].strip(): r for r in json.loads((CACHE / "screen_two_body.json").read_text())["rows"]}
-exp = ExposureTable.load("D:/sandbox/astronomy/data/archive_cache/nsc/nsc_dr2_exposures.npz")
+exp = ExposureTable.load(ROOT / "data" / "archive_cache" / "nsc" / "nsc_dr2_exposures.npz")
 names = [s["pdes"] for st in sample["strata"].values() for s in st["selected"]]
 if len(sys.argv) > 1:
     names = sys.argv[1:]

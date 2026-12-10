@@ -1,7 +1,8 @@
 import glob, json
 from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
 from planet9 import nsc_controls as C
-RES = Path("D:/sandbox/astronomy/.claude/worktrees/agent-a964ee65019c963df/results/mining")
+RES = ROOT / "results" / "mining"
 sample = json.load(open(RES / "nsc_controls_sample.json"))
 results = [json.load(open(f)) for f in sorted(glob.glob(str(RES / "nsc_control_*.json")))]
 s = C.summarize(results, sample)

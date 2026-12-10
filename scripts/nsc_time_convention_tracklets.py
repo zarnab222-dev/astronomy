@@ -3,8 +3,10 @@ import numpy as np
 from planet9 import nsc
 from planet9 import nsc_controls as C
 from planet9.detections import DetectionTable
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
 t0 = time.time()
-d = DetectionTable.load("D:/sandbox/astronomy/data/archive_cache/nsc/nsc_pilot_cosmos_150_2_detections.npz")
+d = DetectionTable.load(ROOT / "data" / "archive_cache" / "nsc" / "nsc_pilot_cosmos_150_2_detections.npz")
 x = d.extra
 ms, et = np.asarray(x["mjd_start"], float), np.asarray(x["exptime"], float)
 night = nsc.night_id(ms, x["instrument"])
@@ -43,6 +45,6 @@ out = {"empirical_tag": "measurement (NSC DR2 orphans of the cached COSMOS pilot
        "fit_clean_with_exposure_ge_300s": fit_long,
        "clean_rule": "mixed-exposure-time tracklets whose better fit of f = 0 or f = 0.5 has chi2/dof < 10",
        "seconds": round(time.time() - t0, 1)}
-open("D:/sandbox/astronomy/.claude/worktrees/agent-a964ee65019c963df/results/mining/nsc_time_convention_tracklets.json", "w").write(
+open(ROOT / "results" / "mining" / "nsc_time_convention_tracklets.json", "w").write(
     json.dumps(C._jsonable(out), indent=1))
 print(json.dumps(C._jsonable({k: v for k, v in out.items() if k != "exptime_values_in_tracklets"}), indent=1))
